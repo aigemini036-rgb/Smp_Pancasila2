@@ -1,8 +1,6 @@
 import { useState, useRef, ChangeEvent, DragEvent } from 'react';
 import { Upload, X, RefreshCw, Check, AlertCircle, Plus } from 'lucide-react';
 import { processAndCompressImage } from './ImageUpload';
-import { uploadFileToSupabase } from '../../services/supabaseStorage';
-import { isSupabaseConfigured } from '../../lib/supabase';
 
 interface MultiImageUploadProps {
   images: string[];
@@ -45,22 +43,9 @@ export default function MultiImageUpload({
     setIsProcessing(true);
 
     try {
-      let processed: string[] = [];
-      if (isSupabaseConfigured()) {
-        processed = await Promise.all(
-          fileArray.map(async (file) => {
-            const uploadRes = await uploadFileToSupabase(file, { folder });
-            if (uploadRes.success && uploadRes.url) {
-              return uploadRes.url;
-            }
-            return await processAndCompressImage(file, 1400, 1400, 0.85);
-          })
-        );
-      } else {
-        processed = await Promise.all(
-          fileArray.map((file) => processAndCompressImage(file, 1400, 1400, 0.85))
-        );
-      }
+      const processed = await Promise.all(
+        fileArray.map((file) => processAndCompressImage(file, 1400, 1400, 0.85))
+      );
       onChange([...images, ...processed]);
     } catch (err) {
       console.error('Error processing batch images:', err);

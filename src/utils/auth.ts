@@ -78,6 +78,9 @@ export function getAdminUsers(): AdminUser[] {
 
 export function saveAdminUsers(users: AdminUser[]): void {
   localStorage.setItem(ADMIN_USERS_LIST_KEY, JSON.stringify(users));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('smp-trigger-auto-push'));
+  }
 }
 
 export function saveAdminUser(user: AdminUser): void {

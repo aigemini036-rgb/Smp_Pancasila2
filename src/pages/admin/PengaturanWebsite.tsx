@@ -607,7 +607,7 @@ export default function PengaturanWebsite() {
               </p>
             </div>
 
-            {/* Supabase Integration Callout */}
+            {/* MySQL Hosting Integration Callout */}
             <div className="p-5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-teal-500/10 border border-emerald-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
@@ -615,18 +615,18 @@ export default function PengaturanWebsite() {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Integrasi Database Cloud Supabase
+                    Integrasi Database MySQL Hosting
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Hubungkan website ini ke database PostgreSQL Supabase untuk sinkronisasi cloud online multi-admin real-time.
+                    Hubungkan website ini langsung ke database MySQL di cPanel / hosting Anda untuk penyimpanan permanen dan sinkronisasi multi-perangkat.
                   </p>
                 </div>
               </div>
               <Link
-                to="/admin/supabase"
+                to="/admin/mysql"
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                <span>Buka Pengaturan Supabase</span>
+                <span>Buka Pengaturan MySQL</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>

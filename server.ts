@@ -3,6 +3,21 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import {
+  getActiveMysqlConfig,
+  isMysqlConfigured,
+  getMysqlPool,
+  setRuntimeMysqlConfig,
+  clearRuntimeMysqlConfig,
+  testMysqlConnection,
+  setupMysqlTables,
+  upsertMysqlRows,
+  replaceMysqlTableRows,
+  deleteMysqlRow,
+  readAllFromMysql,
+  resolveTableName,
+  REQUIRED_TABLES,
+} from './server/mysql';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,17 +33,13 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 const ROOT_DIR = path.resolve(__dirname);
 const DATA_DIR = path.resolve(__dirname, 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
-const SUPABASE_CONFIG_PATH = path.join(DATA_DIR, 'supabase-config.json');
-const PUBLIC_SUPABASE_CONFIG_PATH = path.resolve(__dirname, 'public', 'supabase-config.json');
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const MYSQL_SCHEMA_PATH = path.join(PUBLIC_DIR, 'mysql-schema.sql');
 const ENV_PATH = path.join(ROOT_DIR, '.env');
 
-// Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
-
-// Ensure public directory exists
-const PUBLIC_DIR = path.resolve(__dirname, 'public');
 if (!fs.existsSync(PUBLIC_DIR)) {
   fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 }
@@ -57,179 +68,221 @@ function writeJsonFile<T>(filePath: string, data: T): boolean {
   }
 }
 
+// Helper: execute MySQL write with auto-table-creation on ER_NO_SUCH_TABLE
+async function runMysqlWriteWithAutoSetup(fn: () => Promise<void>): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await fn();
+    return { ok: true };
+  } catch (err: any) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      const setupRes = await setupMysqlTables();
+      if (setupRes.success) {
+        try {
+          await fn();
+          return { ok: true };
+        } catch (retryErr: any) {
+          return { ok: false, error: retryErr?.message || 'MySQL write retry failed' };
+        }
+      }
+    }
+    return { ok: false, error: err?.message || 'MySQL write failed' };
+  }
+}
+
 // -----------------------------------------------------------------------------
 // API Endpoints: Health & Status
 // -----------------------------------------------------------------------------
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+  const { source } = getActiveMysqlConfig();
+  const mysqlConfigured = isMysqlConfigured();
+  let mysqlConnected = false;
+
+  if (mysqlConfigured) {
+    try {
+      const pool = await getMysqlPool();
+      if (pool) {
+        await pool.query('SELECT 1');
+        mysqlConnected = true;
+      }
+    } catch {
+      mysqlConnected = false;
+    }
+  }
+
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     storeExists: fs.existsSync(STORE_PATH),
-    supabaseConfigured: fs.existsSync(SUPABASE_CONFIG_PATH) || Boolean(process.env.VITE_SUPABASE_URL),
+    mysqlConfigured,
+    mysqlConnected,
+    mysqlSource: source,
   });
 });
 
 // -----------------------------------------------------------------------------
-// API Endpoints: Supabase Configuration & API Keys
+// API Endpoints: MySQL Hosting Configuration & Schema Setup
 // -----------------------------------------------------------------------------
-app.get('/api/config', (req, res) => {
-  // 1. Check data/supabase-config.json
-  let cfg = readJsonFile(SUPABASE_CONFIG_PATH, { url: '', anonKey: '', bucket: 'school-media' });
-  let source: 'file' | 'env' | 'public' | 'none' = 'none';
-
-  // 2. If not found or empty, check public/supabase-config.json
-  if (!cfg.url || !cfg.anonKey || cfg.url.includes('your-project-id')) {
-    const pubCfg = readJsonFile(PUBLIC_SUPABASE_CONFIG_PATH, { url: '', anonKey: '', bucket: 'school-media' });
-    if (pubCfg.url && pubCfg.anonKey && !pubCfg.url.includes('your-project-id')) {
-      cfg = pubCfg;
-      source = 'public';
-    }
-  } else {
-    source = 'file';
-  }
-
-  // 3. If still empty, check process.env / .env
-  const envUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
-  const envAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
-  const envBucket = (process.env.VITE_SUPABASE_STORAGE_BUCKET || 'school-media').trim();
-
-  if ((!cfg.url || !cfg.anonKey || cfg.url.includes('your-project-id')) && envUrl && envAnonKey && !envUrl.includes('your-project-id')) {
-    cfg = {
-      url: envUrl,
-      anonKey: envAnonKey,
-      bucket: envBucket || 'school-media',
-    };
-    source = 'env';
-  }
-
-  const isConfigured = Boolean(cfg.url && cfg.anonKey && !cfg.url.includes('your-project-id'));
-
+app.get('/api/mysql/config', (req, res) => {
+  const { config, source } = getActiveMysqlConfig();
   res.json({
-    supabase: {
-      url: cfg.url || '',
-      anonKey: cfg.anonKey || '',
-      bucket: cfg.bucket || 'school-media',
-      isConfigured,
-      source,
-    },
-    files: {
-      envExists: fs.existsSync(ENV_PATH),
-      publicConfigExists: fs.existsSync(PUBLIC_SUPABASE_CONFIG_PATH),
-      dataConfigExists: fs.existsSync(SUPABASE_CONFIG_PATH),
-    },
+    config: config
+      ? {
+          host: config.host,
+          port: config.port,
+          user: config.user,
+          database: config.database,
+          ssl: config.ssl,
+          hasPassword: Boolean(config.password),
+        }
+      : {
+          host: '',
+          port: 3306,
+          user: '',
+          database: '',
+          ssl: false,
+          hasPassword: false,
+        },
+    isConfigured: Boolean(config),
+    source,
+    envExists: fs.existsSync(ENV_PATH),
+    schemaExists: fs.existsSync(MYSQL_SCHEMA_PATH),
+    requiredTables: REQUIRED_TABLES,
   });
 });
 
-app.post('/api/config', (req, res) => {
-  const { url, anonKey, bucket = 'school-media' } = req.body || {};
-  const config = {
-    url: typeof url === 'string' ? url.trim() : '',
-    anonKey: typeof anonKey === 'string' ? anonKey.trim() : '',
-    bucket: typeof bucket === 'string' ? bucket.trim() : 'school-media',
-    updated_at: new Date().toISOString(),
-    comment: 'File konfigurasi database & API key Supabase untuk SMP Pancasila Ponokawan.',
-  };
+app.post('/api/mysql/test', async (req, res) => {
+  const body = req.body || {};
+  const hasOverride = Boolean(body.host && body.user && body.database);
+  const { config: active } = getActiveMysqlConfig();
 
-  writeJsonFile(SUPABASE_CONFIG_PATH, config);
-  writeJsonFile(PUBLIC_SUPABASE_CONFIG_PATH, config);
+  const override = hasOverride
+    ? {
+        host: String(body.host).trim(),
+        port: Number(body.port) || 3306,
+        user: String(body.user).trim(),
+        password:
+          typeof body.password === 'string' && body.password.length > 0
+            ? body.password
+            : active &&
+                active.host === String(body.host).trim() &&
+                active.user === String(body.user).trim()
+              ? active.password
+              : String(body.password ?? ''),
+        database: String(body.database).trim(),
+        ssl: Boolean(body.ssl),
+      }
+    : undefined;
 
-  // If valid credentials, also update .env file if it exists or create it
-  if (config.url && config.anonKey) {
-    try {
-      const envContent = `# ==============================================================================
-# SMP PANCASILA PONOKAWAN - ENVIRONMENT CONFIGURATION (.env)
-# Terakhir diperbarui: ${new Date().toLocaleString('id-ID')}
-# ==============================================================================
-VITE_SUPABASE_URL="${config.url}"
-VITE_SUPABASE_ANON_KEY="${config.anonKey}"
-VITE_SUPABASE_STORAGE_BUCKET="${config.bucket}"
-APP_URL="${process.env.APP_URL || 'http://localhost:3000'}"
-GEMINI_API_KEY="${process.env.GEMINI_API_KEY || 'MY_GEMINI_API_KEY'}"
-`;
-      fs.writeFileSync(ENV_PATH, envContent, 'utf-8');
-    } catch (e) {
-      console.warn('[Server] Could not write .env file:', e);
-    }
-  }
-
-  const isConfigured = Boolean(config.url && config.anonKey);
-  res.json({
-    success: true,
-    supabase: {
-      url: config.url,
-      anonKey: config.anonKey,
-      bucket: config.bucket,
-      isConfigured,
-    },
-    message: isConfigured
-      ? 'File konfigurasi database & API Key Supabase (.env, public/supabase-config.json, dan server) berhasil diperbarui!'
-      : 'Konfigurasi Supabase diperbarui.',
-  });
+  const result = await testMysqlConnection(override);
+  res.json(result);
 });
 
-// Download .env file
-app.get('/api/config/download-env', (req, res) => {
-  let cfg = readJsonFile(SUPABASE_CONFIG_PATH, { url: '', anonKey: '', bucket: 'school-media' });
-  if (!cfg.url) {
-    cfg = readJsonFile(PUBLIC_SUPABASE_CONFIG_PATH, { url: '', anonKey: '', bucket: 'school-media' });
-  }
-  const url = cfg.url || process.env.VITE_SUPABASE_URL || 'https://your-project-id.supabase.co';
-  const anonKey = cfg.anonKey || process.env.VITE_SUPABASE_ANON_KEY || 'your-anon-key-here';
-  const bucket = cfg.bucket || 'school-media';
+app.post('/api/mysql/connect', async (req, res) => {
+  const body = req.body || {};
+  const host = typeof body.host === 'string' ? body.host.trim() : '';
+  const port = Number(body.port) || 3306;
+  const user = typeof body.user === 'string' ? body.user.trim() : '';
+  const database = typeof body.database === 'string' ? body.database.trim() : '';
+  const ssl = Boolean(body.ssl);
 
-  const envContent = `# ==============================================================================
-# SMP PANCASILA PONOKAWAN - ENVIRONMENT CONFIGURATION (.env)
-# ==============================================================================
-VITE_SUPABASE_URL="${url}"
-VITE_SUPABASE_ANON_KEY="${anonKey}"
-VITE_SUPABASE_STORAGE_BUCKET="${bucket}"
-APP_URL="http://localhost:3000"
-GEMINI_API_KEY="${process.env.GEMINI_API_KEY || 'MY_GEMINI_API_KEY'}"
-`;
-
-  res.setHeader('Content-Type', 'text/plain');
-  res.setHeader('Content-Disposition', 'attachment; filename=".env"');
-  res.send(envContent);
-});
-
-// Download supabase-config.json file
-app.get('/api/config/download-json', (req, res) => {
-  let cfg = readJsonFile(PUBLIC_SUPABASE_CONFIG_PATH, null);
-  if (!cfg || !cfg.url) {
-    cfg = readJsonFile(SUPABASE_CONFIG_PATH, {
-      url: process.env.VITE_SUPABASE_URL || '',
-      anonKey: process.env.VITE_SUPABASE_ANON_KEY || '',
-      bucket: 'school-media',
-      updated_at: new Date().toISOString(),
-      comment: 'File konfigurasi database & API key Supabase untuk SMP Pancasila Ponokawan.',
+  if (!host || !user || !database) {
+    return res.status(400).json({
+      success: false,
+      message: 'Host, Username, dan Nama Database MySQL wajib diisi.',
     });
   }
 
-  res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', 'attachment; filename="supabase-config.json"');
-  res.send(JSON.stringify(cfg, null, 2));
+  const { config: active } = getActiveMysqlConfig();
+  const password =
+    typeof body.password === 'string' && body.password.length > 0
+      ? body.password
+      : active && active.host === host && active.user === user
+        ? active.password
+        : String(body.password ?? '');
+
+  const testRes = await testMysqlConnection({ host, port, user, password, database, ssl });
+  if (!testRes.success) {
+    return res.status(400).json(testRes);
+  }
+
+  await setRuntimeMysqlConfig({ host, port, user, password, database, ssl });
+
+  return res.json({
+    ...testRes,
+    connected: true,
+    message: testRes.message,
+  });
 });
 
-app.delete('/api/config', (req, res) => {
-  if (fs.existsSync(SUPABASE_CONFIG_PATH)) {
-    fs.unlinkSync(SUPABASE_CONFIG_PATH);
+app.post('/api/mysql/setup-tables', async (req, res) => {
+  const result = await setupMysqlTables();
+  if (!result.success) {
+    return res.status(400).json(result);
   }
-  if (fs.existsSync(PUBLIC_SUPABASE_CONFIG_PATH)) {
-    fs.unlinkSync(PUBLIC_SUPABASE_CONFIG_PATH);
+  return res.json(result);
+});
+
+app.get('/api/mysql/download-sql', (req, res) => {
+  if (!fs.existsSync(MYSQL_SCHEMA_PATH)) {
+    return res.status(404).json({ error: 'File skema mysql-schema.sql tidak ditemukan.' });
   }
-  res.json({ success: true, message: 'Konfigurasi Supabase di server berhasil dihapus.' });
+  const sqlContent = fs.readFileSync(MYSQL_SCHEMA_PATH, 'utf-8');
+  res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="mysql-schema.sql"');
+  return res.send(sqlContent);
+});
+
+app.delete('/api/mysql/config', async (req, res) => {
+  await clearRuntimeMysqlConfig();
+  res.json({
+    success: true,
+    message: 'Koneksi runtime MySQL berhasil diputus. Website tetap aman berjalan dengan penyimpanan cadangan server.',
+  });
 });
 
 // -----------------------------------------------------------------------------
-// API Endpoints: Centralized Data Store (Multi-Device Sync)
+// API Endpoints: Centralized Data Store (MySQL Hosting + JSON Fallback)
 // -----------------------------------------------------------------------------
-app.get('/api/data', (req, res) => {
-  const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
-  res.json(store);
+app.get('/api/data', async (req, res) => {
+  const fallbackStore = readJsonFile<Record<string, any>>(STORE_PATH, {});
+
+  if (isMysqlConfigured()) {
+    const mysqlStore = await readAllFromMysql();
+    if (mysqlStore) {
+      const hasAnyMysqlData = Boolean(
+        mysqlStore.settings ||
+          (Array.isArray(mysqlStore.people) && mysqlStore.people.length > 0) ||
+          (Array.isArray(mysqlStore.news) && mysqlStore.news.length > 0) ||
+          (Array.isArray(mysqlStore.announcements) && mysqlStore.announcements.length > 0) ||
+          (Array.isArray(mysqlStore.achievements) && mysqlStore.achievements.length > 0) ||
+          (Array.isArray(mysqlStore.galleries) && mysqlStore.galleries.length > 0) ||
+          (Array.isArray(mysqlStore.facilities) && mysqlStore.facilities.length > 0) ||
+          (Array.isArray(mysqlStore.agendas) && mysqlStore.agendas.length > 0) ||
+          (Array.isArray(mysqlStore.users) && mysqlStore.users.length > 0)
+      );
+
+      if (hasAnyMysqlData) {
+        return res.json({
+          ...fallbackStore,
+          ...mysqlStore,
+          mysql_connected: true,
+          mysql_empty: false,
+        });
+      }
+
+      return res.json({
+        ...fallbackStore,
+        mysql_connected: true,
+        mysql_empty: true,
+      });
+    }
+  }
+
+  return res.json(fallbackStore);
 });
 
 // Bulk upsert/merge all tables
-app.post('/api/data', (req, res) => {
+app.post('/api/data', async (req, res) => {
   const incoming = req.body || {};
   const current = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
@@ -240,15 +293,64 @@ app.post('/api/data', (req, res) => {
   };
 
   writeJsonFile(STORE_PATH, updated);
+
+  let mysqlSynced = false;
+  let mysqlError: string | undefined;
+
+  if (isMysqlConfigured()) {
+    const writeRes = await runMysqlWriteWithAutoSetup(async () => {
+      if (incoming.settings || incoming.school_settings) {
+        await upsertMysqlRows('school_settings', incoming.settings || incoming.school_settings);
+      }
+      if (Array.isArray(incoming.people)) {
+        await replaceMysqlTableRows('people', incoming.people);
+      }
+      if (Array.isArray(incoming.news)) {
+        await replaceMysqlTableRows('news', incoming.news);
+      }
+      if (Array.isArray(incoming.announcements)) {
+        await replaceMysqlTableRows('announcements', incoming.announcements);
+      }
+      if (Array.isArray(incoming.achievements)) {
+        await replaceMysqlTableRows('achievements', incoming.achievements);
+      }
+      if (Array.isArray(incoming.galleries)) {
+        await replaceMysqlTableRows('galleries', incoming.galleries);
+      }
+      if (Array.isArray(incoming.gallery_images)) {
+        await replaceMysqlTableRows('gallery_images', incoming.gallery_images);
+      }
+      if (Array.isArray(incoming.facilities)) {
+        await replaceMysqlTableRows('facilities', incoming.facilities);
+      }
+      if (Array.isArray(incoming.agendas)) {
+        await replaceMysqlTableRows('agendas', incoming.agendas);
+      }
+      if (Array.isArray(incoming.users || incoming.admin_users)) {
+        await replaceMysqlTableRows('admin_users', incoming.users || incoming.admin_users);
+      }
+      if (Array.isArray(incoming.media || incoming.media_files)) {
+        await replaceMysqlTableRows('media_files', incoming.media || incoming.media_files);
+      }
+    });
+
+    mysqlSynced = writeRes.ok;
+    mysqlError = writeRes.error;
+  }
+
   res.json({
     success: true,
-    message: 'Seluruh data berhasil disinkronkan ke server pusat.',
+    mysqlSynced,
+    mysqlError,
+    message: mysqlSynced
+      ? 'Seluruh data berhasil disinkronkan ke MySQL Hosting & server pusat!'
+      : 'Seluruh data berhasil disinkronkan ke server pusat.',
     updated_at: updated.updated_at,
   });
 });
 
 // Table-specific upsert
-app.post('/api/data/:table', (req, res) => {
+app.post('/api/data/:table', async (req, res) => {
   const { table } = req.params;
   const payload = req.body;
   const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
@@ -262,10 +364,8 @@ app.post('/api/data/:table', (req, res) => {
     store.settings = { ...(store.settings || {}), ...payload, updated_at: new Date().toISOString() };
     store.school_settings = store.settings;
   } else if (Array.isArray(payload)) {
-    // Array replacement
     store[table] = payload;
   } else if (payload && typeof payload === 'object' && payload.id) {
-    // Single item upsert into array
     const list = Array.isArray(store[table]) ? [...store[table]] : [];
     const idx = list.findIndex((item: any) => item.id === payload.id);
     if (idx >= 0) {
@@ -281,16 +381,40 @@ app.post('/api/data/:table', (req, res) => {
   store.updated_at = new Date().toISOString();
   writeJsonFile(STORE_PATH, store);
 
+  let mysqlSynced = false;
+  let mysqlError: string | undefined;
+
+  if (isMysqlConfigured()) {
+    const resolvedTable = resolveTableName(table);
+    if (resolvedTable) {
+      const writeRes = await runMysqlWriteWithAutoSetup(async () => {
+        if (resolvedTable === 'school_settings') {
+          await upsertMysqlRows('school_settings', store.settings || payload);
+        } else if (Array.isArray(payload)) {
+          await replaceMysqlTableRows(resolvedTable, payload);
+        } else if (payload && typeof payload === 'object') {
+          await upsertMysqlRows(resolvedTable, payload);
+        }
+      });
+      mysqlSynced = writeRes.ok;
+      mysqlError = writeRes.error;
+    }
+  }
+
   res.json({
     success: true,
     table,
-    message: `Tabel ${table} berhasil diperbarui di server pusat.`,
+    mysqlSynced,
+    mysqlError,
+    message: mysqlSynced
+      ? `Tabel ${table} berhasil disimpan ke MySQL Hosting.`
+      : `Tabel ${table} berhasil diperbarui di server pusat.`,
     updated_at: store.updated_at,
   });
 });
 
 // Delete item from table
-app.delete('/api/data/:table/:id', (req, res) => {
+app.delete('/api/data/:table/:id', async (req, res) => {
   const { table, id } = req.params;
   const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
@@ -300,11 +424,27 @@ app.delete('/api/data/:table/:id', (req, res) => {
     writeJsonFile(STORE_PATH, store);
   }
 
+  let mysqlSynced = false;
+  let mysqlError: string | undefined;
+
+  if (isMysqlConfigured()) {
+    const resolvedTable = resolveTableName(table);
+    if (resolvedTable) {
+      const writeRes = await runMysqlWriteWithAutoSetup(async () => {
+        await deleteMysqlRow(resolvedTable, id);
+      });
+      mysqlSynced = writeRes.ok;
+      mysqlError = writeRes.error;
+    }
+  }
+
   res.json({
     success: true,
     table,
     id,
-    message: `Data dengan ID ${id} berhasil dihapus dari tabel ${table} di server.`,
+    mysqlSynced,
+    mysqlError,
+    message: `Data dengan ID ${id} berhasil dihapus dari tabel ${table}.`,
   });
 });
 
@@ -313,7 +453,7 @@ app.post('/api/data/reset', (req, res) => {
   if (fs.existsSync(STORE_PATH)) {
     fs.unlinkSync(STORE_PATH);
   }
-  res.json({ success: true, message: 'Data store berhasil direset.' });
+  res.json({ success: true, message: 'Data store lokal server berhasil direset.' });
 });
 
 // -----------------------------------------------------------------------------

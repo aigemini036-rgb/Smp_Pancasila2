@@ -41,7 +41,7 @@ export default function AdminLayout() {
   const [kontenExpanded, setKontenExpanded] = useState(true);
   const [syncToast, setSyncToast] = useState<string | null>(null);
 
-  const { isSyncing, lastSyncTime, pushToServer, supabaseReady, autoSyncActive } = useDataSync();
+  const { isSyncing, lastSyncTime, pushToServer, mysqlReady, autoSyncActive } = useDataSync();
 
   const navigate = useNavigate();
   const user = getAuthenticatedUser();
@@ -372,10 +372,10 @@ export default function AdminLayout() {
             </NavLink>
           )}
 
-          {/* Database Supabase */}
+          {/* Database MySQL Hosting */}
           {can(Permission.VIEW_SETTINGS) && (
             <NavLink
-              to="/admin/supabase"
+              to="/admin/mysql"
               onClick={() => setSidebarOpen(false)}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-colors ${
@@ -387,9 +387,9 @@ export default function AdminLayout() {
             >
               <Database className="w-4 h-4 shrink-0 text-emerald-400" />
               <div className="flex items-center justify-between flex-1">
-                <span>Database Supabase</span>
+                <span>Database MySQL</span>
                 <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono font-bold">
-                  Postgres
+                  {mysqlReady ? 'Aktif' : 'MySQL'}
                 </span>
               </div>
             </NavLink>

@@ -7,6 +7,8 @@ import {
   getGalleries,
   getGalleryImages,
   getFacilities,
+  getAgenda,
+  getMediaFiles,
   saveSchoolSettings,
   savePeople,
   saveNewsList,
@@ -15,24 +17,17 @@ import {
   saveGalleries,
   saveGalleryImages,
   saveFacilities,
+  saveAgenda,
+  saveMediaFiles,
 } from '../utils/storage';
 import { getAdminUsers, saveAdminUsers } from '../utils/auth';
-import {
-  fetchServerSupabaseConfig,
-  isSupabaseConfigured,
-  getSupabaseConfig,
-} from '../lib/supabase';
-import {
-  syncAllLocalToSupabase,
-  syncAllSupabaseToLocal,
-  SyncResult,
-} from './supabaseService';
 
 export interface CloudSyncStatus {
   serverConnected: boolean;
-  supabaseConfigured: boolean;
+  mysqlConfigured: boolean;
+  mysqlConnected: boolean;
   lastSyncedAt: string | null;
-  syncSource: 'server' | 'supabase' | 'local';
+  syncSource: 'mysql' | 'server' | 'local';
 }
 
 // -----------------------------------------------------------------------------
@@ -42,6 +37,8 @@ let autoSyncTimer: any = null;
 let autoPushDebounceTimer: any = null;
 let isSyncing = false;
 let lastSyncedAtTimestamp: string | null = null;
+let lastMysqlConnected = false;
+let lastMysqlConfigured = false;
 let broadcastChannel: BroadcastChannel | null = null;
 
 const AUTO_SYNC_ENABLED_KEY = 'smp_auto_sync_enabled';
@@ -54,27 +51,55 @@ if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     broadcastChannel = new BroadcastChannel('smp_school_sync_broadcast');
     broadcastChannel.onmessage = (event) => {
       if (event?.data?.type === 'DATA_MUTATED') {
-        // Another tab on the same device modified data: pull updates
         initCloudSync(true).catch(() => {});
       }
     };
   } catch {
-    // BroadcastChannel unsupported or restricted in sandbox
+    // BroadcastChannel unsupported or restricted
   }
 }
 
-/**
- * Returns whether auto-sync is currently enabled by user preference
- */
+export function isMysqlConnectedState(): boolean {
+  return lastMysqlConnected;
+}
+
+export function isMysqlConfiguredState(): boolean {
+  return lastMysqlConfigured;
+}
+
+export async function refreshMysqlHealthStatus(): Promise<{
+  mysqlConfigured: boolean;
+  mysqlConnected: boolean;
+  mysqlSource: string;
+}> {
+  try {
+    const res = await fetch('/api/health');
+    if (res.ok) {
+      const data = await res.json();
+      lastMysqlConfigured = Boolean(data.mysqlConfigured);
+      lastMysqlConnected = Boolean(data.mysqlConnected);
+      return {
+        mysqlConfigured: lastMysqlConfigured,
+        mysqlConnected: lastMysqlConnected,
+        mysqlSource: data.mysqlSource || 'none',
+      };
+    }
+  } catch {
+    // offline / server unavailable
+  }
+  return {
+    mysqlConfigured: lastMysqlConfigured,
+    mysqlConnected: lastMysqlConnected,
+    mysqlSource: 'none',
+  };
+}
+
 export function isAutoSyncEnabled(): boolean {
   if (typeof window === 'undefined') return true;
   const val = localStorage.getItem(AUTO_SYNC_ENABLED_KEY);
   return val === null ? true : val === 'true';
 }
 
-/**
- * Enable or disable automatic background sync
- */
 export function setAutoSyncEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem(AUTO_SYNC_ENABLED_KEY, enabled ? 'true' : 'false');
@@ -86,9 +111,6 @@ export function setAutoSyncEnabled(enabled: boolean): void {
   notifyAutoSyncStatus();
 }
 
-/**
- * Get configured auto-sync interval in seconds (default: 15s)
- */
 export function getAutoSyncInterval(): number {
   if (typeof window === 'undefined') return DEFAULT_INTERVAL_SEC;
   const val = localStorage.getItem(AUTO_SYNC_INTERVAL_KEY);
@@ -96,9 +118,6 @@ export function getAutoSyncInterval(): number {
   return isNaN(parsed) || parsed < 5 ? DEFAULT_INTERVAL_SEC : parsed;
 }
 
-/**
- * Set auto-sync interval in seconds
- */
 export function setAutoSyncInterval(seconds: number): void {
   if (typeof window === 'undefined') return;
   const safeSec = Math.max(5, Math.min(300, seconds));
@@ -109,16 +128,10 @@ export function setAutoSyncInterval(seconds: number): void {
   notifyAutoSyncStatus();
 }
 
-/**
- * Check if the auto-sync interval timer is actively running
- */
 export function isAutoSyncRunning(): boolean {
   return autoSyncTimer !== null;
 }
 
-/**
- * Get formatted timestamp of the last successful synchronization
- */
 export function getLastSyncTime(): string | null {
   return lastSyncedAtTimestamp;
 }
@@ -132,14 +145,13 @@ function notifyAutoSyncStatus() {
         running: isAutoSyncRunning(),
         interval: getAutoSyncInterval(),
         lastSync: lastSyncedAtTimestamp,
+        mysqlConnected: lastMysqlConnected,
+        mysqlConfigured: lastMysqlConfigured,
       },
     })
   );
 }
 
-/**
- * Starts automatic background polling and event-driven synchronization
- */
 export function startAutoSync(intervalSeconds?: number): void {
   if (typeof window === 'undefined') return;
 
@@ -148,7 +160,6 @@ export function startAutoSync(intervalSeconds?: number): void {
   const sec = intervalSeconds || getAutoSyncInterval();
   const intervalMs = sec * 1000;
 
-  // Periodic background sync
   autoSyncTimer = setInterval(() => {
     if (!document.hidden) {
       initCloudSync(false).catch(() => {});
@@ -158,9 +169,6 @@ export function startAutoSync(intervalSeconds?: number): void {
   notifyAutoSyncStatus();
 }
 
-/**
- * Stops automatic background polling
- */
 export function stopAutoSync(): void {
   if (autoSyncTimer) {
     clearInterval(autoSyncTimer);
@@ -169,10 +177,6 @@ export function stopAutoSync(): void {
   notifyAutoSyncStatus();
 }
 
-/**
- * Schedule a debounced push of local changes to the central server and Supabase
- * Called automatically whenever an admin creates, updates, or deletes any item
- */
 export function scheduleAutoPush(delayMs = 800): void {
   if (typeof window === 'undefined') return;
 
@@ -183,7 +187,6 @@ export function scheduleAutoPush(delayMs = 800): void {
   autoPushDebounceTimer = setTimeout(async () => {
     try {
       await pushAllLocalDataToServer();
-      // Broadcast to other tabs on the same machine
       if (broadcastChannel) {
         broadcastChannel.postMessage({ type: 'DATA_MUTATED', timestamp: Date.now() });
       }
@@ -193,9 +196,6 @@ export function scheduleAutoPush(delayMs = 800): void {
   }, delayMs);
 }
 
-// -----------------------------------------------------------------------------
-// Window & Lifecycle Event Listeners for Instant Auto-Sync
-// -----------------------------------------------------------------------------
 if (typeof window !== 'undefined') {
   const handleWakeOrFocus = () => {
     if (isAutoSyncEnabled()) {
@@ -203,50 +203,62 @@ if (typeof window !== 'undefined') {
     }
   };
 
-  // Re-sync when tab gains focus or user returns to browser
   window.addEventListener('focus', handleWakeOrFocus);
 
-  // Re-sync when visibility changes from hidden to visible
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && isAutoSyncEnabled()) {
       handleWakeOrFocus();
     }
   });
 
-  // Re-sync when device regains network connectivity
   window.addEventListener('online', handleWakeOrFocus);
 
-  // Listen to mutation event from storage.ts
   window.addEventListener('smp-trigger-auto-push', () => {
     scheduleAutoPush(800);
   });
 }
 
 /**
- * Initializes automatic cloud & multi-device sync
- * Runs on app startup and periodically in the background
+ * Initializes automatic MySQL / server multi-device sync
  */
-export async function initCloudSync(silent = false): Promise<{ success: boolean; message: string }> {
+export async function initCloudSync(silent = false): Promise<{
+  success: boolean;
+  message: string;
+  mysqlConnected?: boolean;
+}> {
   if (typeof window === 'undefined') return { success: false, message: 'SSR environment' };
 
   if (isSyncing) {
-    return { success: true, message: 'Sinkronisasi sedang berlangsung...' };
+    return { success: true, message: 'Sinkronisasi sedang berlangsung...', mysqlConnected: lastMysqlConnected };
   }
 
   isSyncing = true;
 
   try {
-    // 1. Check if backend server has a persistent Supabase configuration
-    await fetchServerSupabaseConfig();
+    // 1. Check live MySQL health on backend server
+    const health = await refreshMysqlHealthStatus();
 
-    // 2. Fetch central store from /api/data (synchronizes changes across all devices)
+    // 2. Fetch centralized data store (/api/data reads MySQL first when connected, or JSON fallback)
     let serverUpdated = false;
     try {
       const res = await fetch('/api/data');
       if (res.ok) {
         const store = await res.json();
-        if (store && typeof store === 'object') {
-          // Compare updated_at to see if server has new data or local needs update
+        const hasStoreContent =
+          store &&
+          typeof store === 'object' &&
+          Boolean(
+            (store.settings && store.settings.school_name) ||
+              (Array.isArray(store.people) && store.people.length > 0) ||
+              (Array.isArray(store.news) && store.news.length > 0) ||
+              (Array.isArray(store.announcements) && store.announcements.length > 0) ||
+              (Array.isArray(store.achievements) && store.achievements.length > 0) ||
+              (Array.isArray(store.galleries) && store.galleries.length > 0) ||
+              (Array.isArray(store.facilities) && store.facilities.length > 0) ||
+              (Array.isArray(store.agendas) && store.agendas.length > 0)
+          );
+
+        if (hasStoreContent) {
           if (store.settings && store.settings.school_name) {
             localStorage.setItem('smp_pancasila_settings', JSON.stringify(store.settings));
             serverUpdated = true;
@@ -279,12 +291,25 @@ export async function initCloudSync(silent = false): Promise<{ success: boolean;
             localStorage.setItem('smp_pancasila_facilities', JSON.stringify(store.facilities));
             serverUpdated = true;
           }
+          if (Array.isArray(store.agendas) && store.agendas.length > 0) {
+            localStorage.setItem('smp_pancasila_agendas', JSON.stringify(store.agendas));
+            serverUpdated = true;
+          }
           if (Array.isArray(store.users) && store.users.length > 0) {
             localStorage.setItem('smp_pancasila_admin_users_list', JSON.stringify(store.users));
             serverUpdated = true;
           }
+          if (Array.isArray(store.media) && store.media.length > 0) {
+            localStorage.setItem('smp_pancasila_media', JSON.stringify(store.media));
+            serverUpdated = true;
+          }
+
+          if (store.mysql_connected && store.mysql_empty) {
+            // MySQL is connected but still empty: seed MySQL from current data
+            await pushAllLocalDataToServer();
+          }
         } else {
-          // If server store is empty, push this device's local data to initialize server
+          // Server & MySQL store empty: push initial local data
           await pushAllLocalDataToServer();
         }
       }
@@ -292,27 +317,14 @@ export async function initCloudSync(silent = false): Promise<{ success: boolean;
       // Backend server unavailable / offline mode
     }
 
-    // 3. If Supabase is configured, pull latest cloud records
-    let supabaseUpdated = false;
-    if (isSupabaseConfigured()) {
-      try {
-        const supRes = await syncAllSupabaseToLocal();
-        if (supRes.success) {
-          supabaseUpdated = true;
-        }
-      } catch (err) {
-        console.warn('[CloudSync] Supabase sync error:', err);
-      }
-    }
-
     lastSyncedAtTimestamp = new Date().toLocaleTimeString('id-ID');
 
-    // 4. Notify all components and hooks that data has been synchronized
     window.dispatchEvent(
       new CustomEvent('smp-data-sync-complete', {
         detail: {
           serverUpdated,
-          supabaseUpdated,
+          mysqlConnected: health.mysqlConnected,
+          mysqlConfigured: health.mysqlConfigured,
           silent,
           timestamp: new Date().toISOString(),
           displayTime: lastSyncedAtTimestamp,
@@ -324,12 +336,15 @@ export async function initCloudSync(silent = false): Promise<{ success: boolean;
 
     return {
       success: true,
-      message: 'Sinkronisasi cloud berhasil dijalankan.',
+      mysqlConnected: health.mysqlConnected,
+      message: health.mysqlConnected
+        ? 'Data terbaru berhasil ditarik dari database MySQL Hosting.'
+        : 'Data berhasil disinkronkan dari server pusat.',
     };
   } catch (err: any) {
     return {
       success: false,
-      message: err.message || 'Gagal melakukan sinkronisasi cloud.',
+      message: err.message || 'Gagal melakukan sinkronisasi data.',
     };
   } finally {
     isSyncing = false;
@@ -337,13 +352,13 @@ export async function initCloudSync(silent = false): Promise<{ success: boolean;
 }
 
 /**
- * Push all local data from this device to the central server and Supabase
- * Use this when an admin edits on one device and wants to immediately broadcast to all devices
+ * Push all local data from this device to the backend server & MySQL Hosting
  */
 export async function pushAllLocalDataToServer(): Promise<{
   success: boolean;
+  mysqlSynced?: boolean;
+  mysqlError?: string;
   message: string;
-  supabaseResult?: SyncResult;
 }> {
   const payload = {
     settings: getSchoolSettings(),
@@ -354,14 +369,17 @@ export async function pushAllLocalDataToServer(): Promise<{
     galleries: getGalleries(),
     gallery_images: getGalleryImages(),
     facilities: getFacilities(),
+    agendas: getAgenda(),
     users: getAdminUsers(),
+    media: getMediaFiles(),
     exported_at: new Date().toISOString(),
   };
 
   let serverOk = false;
+  let mysqlSynced = false;
+  let mysqlError: string | undefined;
   let serverMsg = '';
 
-  // 1. Push to backend /api/data
   try {
     const res = await fetch('/api/data', {
       method: 'POST',
@@ -369,8 +387,15 @@ export async function pushAllLocalDataToServer(): Promise<{
       body: JSON.stringify(payload),
     });
     if (res.ok) {
+      const data = await res.json();
       serverOk = true;
-      serverMsg = 'Data berhasil disimpan ke server pusat.';
+      mysqlSynced = Boolean(data.mysqlSynced);
+      mysqlError = data.mysqlError;
+      if (mysqlSynced) {
+        lastMysqlConnected = true;
+        lastMysqlConfigured = true;
+      }
+      serverMsg = data.message || 'Data berhasil disimpan ke server pusat.';
     } else {
       serverMsg = `Server merespon status ${res.status}`;
     }
@@ -378,23 +403,13 @@ export async function pushAllLocalDataToServer(): Promise<{
     serverMsg = `Kendala koneksi ke server: ${err.message}`;
   }
 
-  // 2. If Supabase configured, push to Supabase as well
-  let supabaseResult: SyncResult | undefined = undefined;
-  if (isSupabaseConfigured()) {
-    try {
-      supabaseResult = await syncAllLocalToSupabase();
-    } catch (e: any) {
-      console.warn('[CloudSync] Gagal push ke Supabase:', e);
-    }
-  }
-
   lastSyncedAtTimestamp = new Date().toLocaleTimeString('id-ID');
 
-  // Notify listeners
   window.dispatchEvent(
     new CustomEvent('smp-data-sync-complete', {
       detail: {
         pushed: true,
+        mysqlConnected: mysqlSynced || lastMysqlConnected,
         timestamp: new Date().toISOString(),
         displayTime: lastSyncedAtTimestamp,
       },
@@ -403,30 +418,28 @@ export async function pushAllLocalDataToServer(): Promise<{
 
   notifyAutoSyncStatus();
 
-  const isSuccess = serverOk || (supabaseResult && supabaseResult.success);
-
   return {
-    success: Boolean(isSuccess),
-    message: isSuccess
-      ? 'Perubahan berhasil disinkronkan otomatis ke server & Supabase! Perangkat lain (HP/Laptop) akan otomatis melihat pembaruan ini.'
+    success: serverOk,
+    mysqlSynced,
+    mysqlError,
+    message: serverOk
+      ? mysqlSynced
+        ? 'Perubahan berhasil disinkronkan otomatis ke MySQL Hosting & semua perangkat!'
+        : mysqlError
+          ? `Tersimpan di server lokal, namun sinkron ke MySQL gagal: ${mysqlError}`
+          : 'Perubahan berhasil disinkronkan ke server pusat! Hubungkan MySQL Hosting di menu Database MySQL untuk penyimpanan permanen.'
       : `Gagal mengirim data: ${serverMsg}`,
-    supabaseResult,
   };
 }
 
-/**
- * Pull all data from server and Supabase into this device's local storage
- */
 export async function pullAllDataFromServer(): Promise<{
   success: boolean;
   message: string;
+  mysqlConnected?: boolean;
 }> {
   return await initCloudSync(false);
 }
 
-/**
- * Export complete website data as a downloadable JSON backup file
- */
 export function exportBackupJson(): void {
   const backupData = {
     school: 'SMP Pancasila Ponokawan Sidoarjo',
@@ -440,6 +453,8 @@ export function exportBackupJson(): void {
     galleries: getGalleries(),
     gallery_images: getGalleryImages(),
     facilities: getFacilities(),
+    agendas: getAgenda(),
+    media: getMediaFiles(),
     users: getAdminUsers(),
   };
 
@@ -455,9 +470,6 @@ export function exportBackupJson(): void {
   downloadAnchor.remove();
 }
 
-/**
- * Import a backup JSON file and save to local storage, server, and Supabase
- */
 export async function importBackupJson(jsonString: string): Promise<{ success: boolean; message: string }> {
   try {
     const data = JSON.parse(jsonString);
@@ -470,10 +482,11 @@ export async function importBackupJson(jsonString: string): Promise<{ success: b
     if (Array.isArray(data.galleries)) saveGalleries(data.galleries);
     if (Array.isArray(data.gallery_images)) saveGalleryImages(data.gallery_images);
     if (Array.isArray(data.facilities)) saveFacilities(data.facilities);
+    if (Array.isArray(data.agendas)) saveAgenda(data.agendas);
+    if (Array.isArray(data.media)) saveMediaFiles(data.media);
     if (Array.isArray(data.users)) saveAdminUsers(data.users);
 
-    // Sync to central server and Supabase
-    await pushAllLocalDataToServer();
+    const pushRes = await pushAllLocalDataToServer();
 
     window.dispatchEvent(
       new CustomEvent('smp-data-sync-complete', {
@@ -483,7 +496,9 @@ export async function importBackupJson(jsonString: string): Promise<{ success: b
 
     return {
       success: true,
-      message: 'File cadangan berhasil diimpor dan disinkronkan otomatis ke semua perangkat!',
+      message: pushRes.mysqlSynced
+        ? 'File cadangan berhasil diimpor dan disinkronkan ke MySQL Hosting!'
+        : 'File cadangan berhasil diimpor dan disinkronkan ke semua perangkat!',
     };
   } catch (err: any) {
     return {

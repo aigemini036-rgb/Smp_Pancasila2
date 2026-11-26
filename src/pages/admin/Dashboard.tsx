@@ -49,8 +49,7 @@ export default function Dashboard() {
   const {
     isSyncing,
     lastSyncTime,
-    statusMessage,
-    supabaseReady,
+    mysqlReady,
     pushToServer,
     pullFromServer,
     exportBackup,
@@ -125,18 +124,21 @@ export default function Dashboard() {
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 Sinkronisasi Multi-Perangkat Aktif
               </span>
-              {supabaseReady ? (
-                <span className="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
+              {mysqlReady ? (
+                <Link
+                  to="/admin/mysql"
+                  className="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30 transition-colors flex items-center gap-1.5"
+                >
                   <Database className="w-3 h-3 text-emerald-400" />
-                  Supabase Cloud Terhubung
-                </span>
+                  MySQL Hosting Terhubung
+                </Link>
               ) : (
                 <Link
-                  to="/admin/supabase"
+                  to="/admin/mysql"
                   className="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 hover:bg-yellow-500/30 transition-colors flex items-center gap-1.5"
                 >
                   <Database className="w-3 h-3" />
-                  Supabase: Klik untuk Sambungkan
+                  MySQL Hosting: Klik untuk Sambungkan
                 </Link>
               )}
             </div>

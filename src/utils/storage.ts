@@ -10,7 +10,6 @@ import {
   MediaFile,
 } from '../types';
 import { assertPermission, Permission } from './permissions';
-import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
 
 // Helper to asynchronously replicate mutations to central backend server (multi-device sync)
 async function asyncServerUpsert(table: string, data: any) {
@@ -38,39 +37,6 @@ async function asyncServerDelete(table: string, id: string) {
     window.dispatchEvent(new CustomEvent('smp-trigger-auto-push'));
   } catch {
     // offline or static fallback
-  }
-}
-
-// Helper to asynchronously replicate mutations to Supabase in the background
-async function asyncSupabaseUpsert(table: string, data: any) {
-  if (isSupabaseConfigured()) {
-    try {
-      const client = getSupabase();
-      if (client) {
-        const { error } = await client.from(table).upsert(data, { onConflict: 'id' });
-        if (error) {
-          console.warn(`[Supabase Replicate] Gagal sync ke tabel ${table}:`, error.message);
-        }
-      }
-    } catch (e) {
-      console.warn(`[Supabase Replicate] Exception in ${table}:`, e);
-    }
-  }
-}
-
-async function asyncSupabaseDelete(table: string, id: string) {
-  if (isSupabaseConfigured()) {
-    try {
-      const client = getSupabase();
-      if (client) {
-        const { error } = await client.from(table).delete().eq('id', id);
-        if (error) {
-          console.warn(`[Supabase Replicate] Gagal hapus dari ${table}:`, error.message);
-        }
-      }
-    } catch (e) {
-      console.warn(`[Supabase Replicate] Exception deleting ${table}:`, e);
-    }
   }
 }
 
@@ -689,7 +655,6 @@ export function saveSchoolSettings(settings: SchoolSettings): SchoolSettings {
   const updated = { ...settings, updated_at: new Date().toISOString() };
   localStorage.setItem(KEYS.SETTINGS, JSON.stringify(updated));
   asyncServerUpsert('settings', updated);
-  asyncSupabaseUpsert('school_settings', updated);
   return updated;
 }
 
@@ -741,17 +706,14 @@ export function savePerson(person: Person): void {
     current.unshift(toSave);
   }
   savePeople(current);
-  asyncServerUpsert('people', toSave);
-  asyncSupabaseUpsert('people', toSave);
 }
 
 export function deletePerson(id: string): void {
   assertPermission(Permission.MANAGE_PERSONNEL, 'Menghapus Data Personel');
   const current = getPeople();
   const filtered = current.filter((p) => p.id !== id);
-  savePeople(filtered);
+  localStorage.setItem(KEYS.PEOPLE, JSON.stringify(filtered));
   asyncServerDelete('people', id);
-  asyncSupabaseDelete('people', id);
 }
 
 // News
@@ -785,17 +747,14 @@ export function saveNews(newsItem: News): void {
     current.unshift(toSave);
   }
   saveNewsList(current);
-  asyncServerUpsert('news', toSave);
-  asyncSupabaseUpsert('news', toSave);
 }
 
 export function deleteNews(id: string): void {
   assertPermission(Permission.DELETE_NEWS, 'Menghapus Berita');
   const current = getNewsList();
   const filtered = current.filter((n) => n.id !== id);
-  saveNewsList(filtered);
+  localStorage.setItem(KEYS.NEWS, JSON.stringify(filtered));
   asyncServerDelete('news', id);
-  asyncSupabaseDelete('news', id);
 }
 
 
@@ -861,16 +820,14 @@ export function saveAnnouncement(announcement: Announcement): void {
     current.unshift(toSave);
   }
   saveAnnouncements(current);
-  asyncServerUpsert('announcements', toSave);
-  asyncSupabaseUpsert('announcements', toSave);
 }
 
 export function deleteAnnouncement(id: string): void {
   assertPermission(Permission.MANAGE_ANNOUNCEMENTS, 'Menghapus Pengumuman');
   const current = getAnnouncements();
-  saveAnnouncements(current.filter((a) => a.id !== id));
+  const filtered = current.filter((a) => a.id !== id);
+  localStorage.setItem(KEYS.ANNOUNCEMENTS, JSON.stringify(filtered));
   asyncServerDelete('announcements', id);
-  asyncSupabaseDelete('announcements', id);
 }
 
 // Achievements
@@ -914,16 +871,14 @@ export function saveAchievement(achievement: Achievement): void {
     current.unshift(toSave);
   }
   saveAchievements(current);
-  asyncServerUpsert('achievements', toSave);
-  asyncSupabaseUpsert('achievements', toSave);
 }
 
 export function deleteAchievement(id: string): void {
   assertPermission(Permission.MANAGE_ACHIEVEMENTS, 'Menghapus Prestasi');
   const current = getAchievements();
-  saveAchievements(current.filter((a) => a.id !== id));
+  const filtered = current.filter((a) => a.id !== id);
+  localStorage.setItem(KEYS.ACHIEVEMENTS, JSON.stringify(filtered));
   asyncServerDelete('achievements', id);
-  asyncSupabaseDelete('achievements', id);
 }
 
 
@@ -960,16 +915,14 @@ export function saveGallery(gallery: Gallery): void {
     current.unshift(toSave);
   }
   saveGalleries(current);
-  asyncServerUpsert('galleries', toSave);
-  asyncSupabaseUpsert('galleries', toSave);
 }
 
 export function deleteGallery(id: string): void {
   assertPermission(Permission.MANAGE_GALLERIES, 'Menghapus Album Galeri');
   const current = getGalleries();
-  saveGalleries(current.filter((g) => g.id !== id));
+  const filtered = current.filter((g) => g.id !== id);
+  localStorage.setItem(KEYS.GALLERIES, JSON.stringify(filtered));
   asyncServerDelete('galleries', id);
-  asyncSupabaseDelete('galleries', id);
 }
 
 // Gallery Images
@@ -1002,16 +955,14 @@ export function saveGalleryImage(item: GalleryImage): void {
     current.unshift(toSave);
   }
   saveGalleryImages(current);
-  asyncServerUpsert('gallery_images', toSave);
-  asyncSupabaseUpsert('gallery_images', toSave);
 }
 
 export function deleteGalleryImage(id: string): void {
   assertPermission(Permission.MANAGE_GALLERIES, 'Menghapus Foto Galeri');
   const current = getGalleryImages();
-  saveGalleryImages(current.filter((img) => img.id !== id));
+  const filtered = current.filter((img) => img.id !== id);
+  localStorage.setItem(KEYS.GALLERY_IMAGES, JSON.stringify(filtered));
   asyncServerDelete('gallery_images', id);
-  asyncSupabaseDelete('gallery_images', id);
 }
 
 // Facilities
@@ -1045,16 +996,14 @@ export function saveFacility(facility: Facility): void {
     current.unshift(toSave);
   }
   saveFacilities(current);
-  asyncServerUpsert('facilities', toSave);
-  asyncSupabaseUpsert('facilities', toSave);
 }
 
 export function deleteFacility(id: string): void {
   assertPermission(Permission.MANAGE_FACILITIES, 'Menghapus Fasilitas');
   const current = getFacilities();
-  saveFacilities(current.filter((f) => f.id !== id));
+  const filtered = current.filter((f) => f.id !== id);
+  localStorage.setItem(KEYS.FACILITIES, JSON.stringify(filtered));
   asyncServerDelete('facilities', id);
-  asyncSupabaseDelete('facilities', id);
 }
 
 // Media
@@ -1070,6 +1019,7 @@ export function getMediaFiles(): MediaFile[] {
 export function saveMediaFiles(media: MediaFile[]): void {
   assertPermission(Permission.UPLOAD_MEDIA, 'Menyimpan File Media');
   localStorage.setItem(KEYS.MEDIA, JSON.stringify(media));
+  asyncServerUpsert('media', media);
 }
 
 export function saveMediaFile(file: MediaFile): void {

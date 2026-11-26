@@ -39,7 +39,7 @@ import PengumumanManager from './pages/admin/PengumumanManager';
 import MediaManager from './pages/admin/MediaManager';
 import PengaturanWebsite from './pages/admin/PengaturanWebsite';
 import ManajemenAkun from './pages/admin/ManajemenAkun';
-import SupabaseIntegration from './pages/admin/SupabaseIntegration';
+import MysqlIntegration from './pages/admin/MysqlIntegration';
 
 export default function App() {
   return (
@@ -181,13 +181,14 @@ export default function App() {
             }
           />
           <Route
-            path="supabase"
+            path="mysql"
             element={
               <ProtectedRoute permission={Permission.VIEW_SETTINGS}>
-                <SupabaseIntegration />
+                <MysqlIntegration />
               </ProtectedRoute>
             }
           />
+          <Route path="supabase" element={<Navigate to="/admin/mysql" replace />} />
           <Route
             path="akun"
             element={

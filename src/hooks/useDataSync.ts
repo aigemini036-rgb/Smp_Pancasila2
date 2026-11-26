@@ -6,15 +6,16 @@ import {
   exportBackupJson,
   importBackupJson,
   startAutoSync,
-  stopAutoSync,
   isAutoSyncEnabled,
   setAutoSyncEnabled,
   getAutoSyncInterval,
   setAutoSyncInterval,
   isAutoSyncRunning,
   getLastSyncTime,
+  isMysqlConnectedState,
+  isMysqlConfiguredState,
+  refreshMysqlHealthStatus,
 } from '../services/cloudSync';
-import { isSupabaseConfigured, getSupabaseConfig } from '../lib/supabase';
 
 let globalSyncPromise: Promise<any> | null = null;
 let autoSyncStarted = false;
@@ -24,8 +25,9 @@ export function useDataSync() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(getLastSyncTime());
   const [statusMessage, setStatusMessage] = useState<string>('');
-  const [supabaseReady, setSupabaseReady] = useState(isSupabaseConfigured());
-  
+  const [mysqlReady, setMysqlReady] = useState<boolean>(isMysqlConnectedState());
+  const [mysqlConfigured, setMysqlConfigured] = useState<boolean>(isMysqlConfiguredState());
+
   // Auto-sync status
   const [autoSyncActive, setAutoSyncActive] = useState<boolean>(isAutoSyncEnabled());
   const [autoSyncRunningState, setAutoSyncRunningState] = useState<boolean>(isAutoSyncRunning());
@@ -33,13 +35,13 @@ export function useDataSync() {
 
   const initialRun = useRef(false);
 
-  // Listen to cross-component sync event
   useEffect(() => {
     const handleSyncComplete = (e: any) => {
       setDataVersion((v) => v + 1);
       const time = e?.detail?.displayTime || new Date().toLocaleTimeString('id-ID');
       setLastSyncTime(time);
-      setSupabaseReady(isSupabaseConfigured());
+      setMysqlReady(isMysqlConnectedState());
+      setMysqlConfigured(isMysqlConfiguredState());
       if (e?.detail?.message) {
         setStatusMessage(e.detail.message);
       }
@@ -50,6 +52,12 @@ export function useDataSync() {
         setAutoSyncActive(e.detail.enabled);
         setAutoSyncRunningState(e.detail.running);
         setAutoSyncIntervalSec(e.detail.interval);
+        if (typeof e.detail.mysqlConnected === 'boolean') {
+          setMysqlReady(e.detail.mysqlConnected);
+        }
+        if (typeof e.detail.mysqlConfigured === 'boolean') {
+          setMysqlConfigured(e.detail.mysqlConfigured);
+        }
         if (e.detail.lastSync) {
           setLastSyncTime(e.detail.lastSync);
         }
@@ -65,7 +73,6 @@ export function useDataSync() {
     };
   }, []);
 
-  // Run initial cloud & server sync once on component mount, and start auto-sync
   useEffect(() => {
     if (!initialRun.current) {
       initialRun.current = true;
@@ -74,12 +81,17 @@ export function useDataSync() {
         globalSyncPromise = initCloudSync().finally(() => {
           setIsSyncing(false);
           setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
-          setSupabaseReady(isSupabaseConfigured());
+          setMysqlReady(isMysqlConnectedState());
+          setMysqlConfigured(isMysqlConfiguredState());
           globalSyncPromise = null;
+        });
+      } else {
+        refreshMysqlHealthStatus().then((h) => {
+          setMysqlReady(h.mysqlConnected);
+          setMysqlConfigured(h.mysqlConfigured);
         });
       }
 
-      // Automatically launch background auto-sync engine if enabled
       if (!autoSyncStarted && isAutoSyncEnabled()) {
         autoSyncStarted = true;
         startAutoSync();
@@ -94,6 +106,8 @@ export function useDataSync() {
       const res = await pushAllLocalDataToServer();
       setStatusMessage(res.message);
       setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+      setMysqlReady(isMysqlConnectedState());
+      setMysqlConfigured(isMysqlConfiguredState());
       setDataVersion((v) => v + 1);
       return res;
     } finally {
@@ -107,6 +121,8 @@ export function useDataSync() {
       const res = await pullAllDataFromServer();
       setStatusMessage(res.message);
       setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+      setMysqlReady(isMysqlConnectedState());
+      setMysqlConfigured(isMysqlConfiguredState());
       setDataVersion((v) => v + 1);
       return res;
     } finally {
@@ -114,16 +130,18 @@ export function useDataSync() {
     }
   }, []);
 
-  const toggleAutoSync = useCallback((enable?: boolean) => {
-    const nextState = typeof enable === 'boolean' ? enable : !autoSyncActive;
-    setAutoSyncEnabled(nextState);
-    setAutoSyncActive(nextState);
-    setAutoSyncRunningState(nextState);
-    if (nextState) {
-      // Trigger an immediate sync when turning on
-      initCloudSync(false).catch(() => {});
-    }
-  }, [autoSyncActive]);
+  const toggleAutoSync = useCallback(
+    (enable?: boolean) => {
+      const nextState = typeof enable === 'boolean' ? enable : !autoSyncActive;
+      setAutoSyncEnabled(nextState);
+      setAutoSyncActive(nextState);
+      setAutoSyncRunningState(nextState);
+      if (nextState) {
+        initCloudSync(false).catch(() => {});
+      }
+    },
+    [autoSyncActive]
+  );
 
   const changeAutoSyncInterval = useCallback((sec: number) => {
     setAutoSyncInterval(sec);
@@ -135,15 +153,13 @@ export function useDataSync() {
     isSyncing,
     lastSyncTime,
     statusMessage,
-    supabaseReady,
-    supabaseConfig: getSupabaseConfig(),
-    // Auto sync controls
+    mysqlReady,
+    mysqlConfigured,
     autoSyncActive,
     autoSyncRunning: autoSyncRunningState,
     autoSyncInterval: autoSyncIntervalSec,
     toggleAutoSync,
     changeAutoSyncInterval,
-    // Actions
     pushToServer,
     pullFromServer,
     exportBackup: exportBackupJson,

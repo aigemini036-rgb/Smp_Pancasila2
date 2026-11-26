@@ -58,11 +58,18 @@ export default function Footer() {
             className="space-y-4"
           >
             <div className="flex items-center gap-3">
-              <SchoolLogo
-                src={settings.logo}
-                alt={settings.school_name || 'Logo SMP Pancasila'}
-                size="md"
-              />
+              <Link
+                to="/admin"
+                title="Masuk ke Panel Admin"
+                aria-label="Masuk ke Panel Admin"
+                className="shrink-0 rounded-full hover:opacity-90 hover:scale-105 transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-yellow-500/60"
+              >
+                <SchoolLogo
+                  src={settings.logo}
+                  alt={settings.school_name || 'Logo SMP Pancasila'}
+                  size="md"
+                />
+              </Link>
               <div>
                 <span className="text-base font-extrabold tracking-tight text-white block leading-tight">
                   {settings.school_name || 'SMP PANCASILA'}
