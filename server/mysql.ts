@@ -352,9 +352,14 @@ export async function testMysqlConnection(override?: Partial<MysqlConfig>): Prom
     };
   } catch (err: any) {
     const code = err?.code || '';
-    let friendly = err?.message || 'Gagal terhubung ke server MySQL.';
+    const rawMsg = String(err?.message || '');
+    let friendly = rawMsg || 'Gagal terhubung ke server MySQL.';
     if (code === 'ECONNREFUSED') {
-      friendly = `Koneksi ditolak (${target.host}:${target.port}). Pastikan MySQL aktif & akses Remote MySQL / port dibuka di hosting.`;
+      if (target.host === 'localhost' || target.host === '127.0.0.1') {
+        friendly = `Koneksi ditolak ke ${target.host}:${target.port}. Jika database berada di hosting (misal Hostinger/cPanel) sementara aplikasi dijalankan di luar server hosting tersebut, jangan gunakan "localhost" — isi dengan Host/IP Remote MySQL dari panel hosting Anda dan izinkan Remote MySQL (%).`;
+      } else {
+        friendly = `Koneksi ditolak (${target.host}:${target.port}). Pastikan MySQL aktif & akses Remote MySQL / port dibuka di hosting.`;
+      }
     } else if (code === 'ER_ACCESS_DENIED_ERROR') {
       friendly = `Username atau password database MySQL salah untuk user "${target.user}".`;
     } else if (code === 'ER_BAD_DB_ERROR') {
@@ -362,7 +367,11 @@ export async function testMysqlConnection(override?: Partial<MysqlConfig>): Prom
     } else if (code === 'ENOTFOUND') {
       friendly = `Host server MySQL "${target.host}" tidak ditemukan.`;
     } else if (code === 'ETIMEDOUT') {
-      friendly = `Koneksi timeout ke ${target.host}:${target.port}. Periksa firewall atau whitelist IP Remote MySQL di cPanel/hosting.`;
+      friendly = `Koneksi timeout ke ${target.host}:${target.port}. Periksa firewall atau whitelist IP Remote MySQL (%) di cPanel/hPanel hosting.`;
+    } else if (code === 'HANDSHAKE_SSL_ERROR' || rawMsg.toLowerCase().includes('ssl')) {
+      friendly = `Server MySQL hosting tidak mendukung koneksi SSL tersebut. Silakan matikan centang "Gunakan Koneksi SSL / TLS" lalu coba hubungkan kembali.`;
+    } else if (code === 'ER_HOST_NOT_PRIVILEGED' || rawMsg.toLowerCase().includes('not allowed to connect')) {
+      friendly = `IP server aplikasi belum diizinkan mengakses MySQL hosting Anda. Buka menu Remote MySQL di cPanel/hPanel lalu tambahkan host "%" (Any Host).`;
     }
     return {
       success: false,

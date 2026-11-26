@@ -73,8 +73,9 @@ export async function refreshMysqlHealthStatus(): Promise<{
   mysqlSource: string;
 }> {
   try {
-    const res = await fetch('/api/health');
-    if (res.ok) {
+    const res = await fetch('/api/health', { credentials: 'same-origin' });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
       const data = await res.json();
       lastMysqlConfigured = Boolean(data.mysqlConfigured);
       lastMysqlConnected = Boolean(data.mysqlConnected);
@@ -241,8 +242,9 @@ export async function initCloudSync(silent = false): Promise<{
     // 2. Fetch centralized data store (/api/data reads MySQL first when connected, or JSON fallback)
     let serverUpdated = false;
     try {
-      const res = await fetch('/api/data');
-      if (res.ok) {
+      const res = await fetch('/api/data', { credentials: 'same-origin' });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
         const store = await res.json();
         const hasStoreContent =
           store &&
@@ -383,11 +385,19 @@ export async function pushAllLocalDataToServer(): Promise<{
   try {
     const res = await fetch('/api/data', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (res.ok) {
-      const data = await res.json();
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+
+    if (res.ok && data) {
       serverOk = true;
       mysqlSynced = Boolean(data.mysqlSynced);
       mysqlError = data.mysqlError;
@@ -396,8 +406,10 @@ export async function pushAllLocalDataToServer(): Promise<{
         lastMysqlConfigured = true;
       }
       serverMsg = data.message || 'Data berhasil disimpan ke server pusat.';
+    } else if (res.status === 403) {
+      serverMsg = 'Akses ditolak (HTTP 403). Silakan muat ulang halaman atau pastikan server Node.js aktif.';
     } else {
-      serverMsg = `Server merespon status ${res.status}`;
+      serverMsg = data?.message || `Server merespon status ${res.status}`;
     }
   } catch (err: any) {
     serverMsg = `Kendala koneksi ke server: ${err.message}`;

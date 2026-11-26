@@ -71,6 +71,37 @@ interface TestConnectionResult {
   missingTables?: string[];
 }
 
+async function safeFetchJson<T = any>(
+  url: string,
+  options?: RequestInit
+): Promise<{ ok: boolean; status: number; data: T | null; errorMessage?: string }> {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...options,
+  });
+  const text = await res.text();
+  try {
+    const parsed = text ? (JSON.parse(text) as T) : null;
+    return { ok: res.ok, status: res.status, data: parsed };
+  } catch {
+    if (res.status === 403) {
+      return {
+        ok: false,
+        status: 403,
+        data: null,
+        errorMessage:
+          'Akses ditolak server/proxy (HTTP 403). Silakan muat ulang (refresh) halaman ini, atau pastikan server Node.js (server.ts) aktif dan tidak terblokir firewall/hosting statis.',
+      };
+    }
+    return {
+      ok: false,
+      status: res.status,
+      data: null,
+      errorMessage: `Server tidak mengembalikan format JSON (HTTP ${res.status}). Pastikan backend Node.js berjalan dengan benar.`,
+    };
+  }
+}
+
 export default function MysqlIntegration() {
   const [activeTab, setActiveTab] = useState<'config' | 'sql' | 'sync' | 'guide'>('config');
 
@@ -86,7 +117,8 @@ export default function MysqlIntegration() {
   // Server config status
   const [isConfigured, setIsConfigured] = useState(false);
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
-  const [configSource, setConfigSource] = useState<'env' | 'runtime' | 'none'>('none');
+  const [configSource, setConfigSource] = useState<'env' | 'runtime' | 'hostinger-php' | 'none'>('none');
+  const [backendRuntime, setBackendRuntime] = useState<'php-hostinger' | 'node-express' | 'unknown'>('unknown');
 
   // Actions & feedback
   const [testing, setTesting] = useState(false);
@@ -123,11 +155,13 @@ export default function MysqlIntegration() {
 
   const loadMysqlConfig = async () => {
     try {
-      const res = await fetch('/api/mysql/config');
-      if (res.ok) {
-        const data = await res.json();
+      const { ok, data } = await safeFetchJson<any>('/api/mysql/config');
+      if (ok && data) {
         setIsConfigured(Boolean(data.isConfigured));
         setConfigSource(data.source || 'none');
+        if (data.runtime === 'php-hostinger' || data.runtime === 'node-express') {
+          setBackendRuntime(data.runtime);
+        }
         if (data.config) {
           if (data.config.host) setHost(data.config.host);
           if (data.config.port) setPort(String(data.config.port));
@@ -137,13 +171,13 @@ export default function MysqlIntegration() {
           setHasSavedPassword(Boolean(data.config.hasPassword));
         }
         if (data.isConfigured) {
-          const testRes = await fetch('/api/mysql/test', {
+          const testRes = await safeFetchJson<TestConnectionResult>('/api/mysql/test', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({}),
           });
-          if (testRes.ok) {
-            setTestResult(await testRes.json());
+          if (testRes.ok && testRes.data) {
+            setTestResult(testRes.data);
           }
         }
       }
@@ -155,10 +189,10 @@ export default function MysqlIntegration() {
   useEffect(() => {
     loadMysqlConfig();
 
-    fetch('/mysql-schema.sql')
+    fetch('/mysql-schema.sql', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.text() : ''))
       .then((txt) => {
-        if (txt) setSqlPreview(txt);
+        if (txt && !txt.trim().startsWith('<!')) setSqlPreview(txt);
       })
       .catch(() => {});
 
@@ -197,13 +231,17 @@ export default function MysqlIntegration() {
         payload.password = password;
       }
 
-      const res = await fetch('/api/mysql/test', {
+      const { data, errorMessage } = await safeFetchJson<TestConnectionResult>('/api/mysql/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      setTestResult(data);
+      setTestResult(
+        data || {
+          success: false,
+          message: errorMessage || 'Gagal menguji koneksi MySQL.',
+        }
+      );
     } catch (err: any) {
       setTestResult({
         success: false,
@@ -240,25 +278,31 @@ export default function MysqlIntegration() {
         payload.password = password;
       }
 
-      const res = await fetch('/api/mysql/connect', {
+      const { ok, data, errorMessage } = await safeFetchJson<any>('/api/mysql/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
 
-      if (res.ok && data.success) {
+      if (!data) {
+        setConnectFeedback({
+          success: false,
+          message: errorMessage || 'Gagal menyambungkan ke MySQL Hosting.',
+        });
+        return;
+      }
+
+      if (ok && data.success) {
         setIsConfigured(true);
-        setConfigSource('runtime');
+        setConfigSource(backendRuntime === 'php-hostinger' ? 'hostinger-php' : 'runtime');
         if (password.length > 0) setHasSavedPassword(true);
         setTestResult(data);
         await refreshMysqlHealthStatus();
 
         // Automatically create tables if any are missing
         if (Array.isArray(data.missingTables) && data.missingTables.length > 0) {
-          const setupRes = await fetch('/api/mysql/setup-tables', { method: 'POST' });
-          const setupData = await setupRes.json();
-          if (setupData.success) {
+          const setupRes = await safeFetchJson<any>('/api/mysql/setup-tables', { method: 'POST' });
+          if (setupRes.data?.success) {
             await handleTestConnection();
             setConnectFeedback({
               success: true,
@@ -298,7 +342,7 @@ export default function MysqlIntegration() {
       return;
     }
     try {
-      await fetch('/api/mysql/config', { method: 'DELETE' });
+      await safeFetchJson('/api/mysql/config', { method: 'DELETE' });
       setTestResult(null);
       setConnectFeedback(null);
       await loadMysqlConfig();
@@ -312,10 +356,14 @@ export default function MysqlIntegration() {
     setSettingUpTables(true);
     setTableSetupFeedback(null);
     try {
-      const res = await fetch('/api/mysql/setup-tables', { method: 'POST' });
-      const data = await res.json();
-      setTableSetupFeedback(data);
-      if (data.success) {
+      const { data, errorMessage } = await safeFetchJson<any>('/api/mysql/setup-tables', { method: 'POST' });
+      setTableSetupFeedback(
+        data || {
+          success: false,
+          message: errorMessage || 'Gagal membuat tabel di MySQL.',
+        }
+      );
+      if (data?.success) {
         await handleTestConnection();
       }
     } catch (err: any) {
@@ -447,7 +495,9 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
           ) : isConfigured ? (
             <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-400 text-xs font-bold shadow-xs">
               <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-              <span>MySQL Terkonfigurasi ({configSource === 'env' ? '.env' : 'Sesi'})</span>
+              <span>
+                MySQL Terkonfigurasi ({configSource === 'env' ? '.env' : configSource === 'hostinger-php' ? 'Hostinger PHP' : 'Sesi'})
+              </span>
             </div>
           ) : (
             <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs font-bold shadow-xs">
@@ -505,7 +555,7 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
           }`}
         >
           <Info className="w-4 h-4" />
-          <span>4. Panduan cPanel / VPS</span>
+          <span>4. Panduan Hostinger (hPanel)</span>
         </button>
       </div>
 
@@ -559,16 +609,24 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Server className="w-5 h-5 text-emerald-500" />
-                  <span>Kredensial Database MySQL Hosting</span>
+                  <span>Kredensial Database MySQL Hostinger / Hosting</span>
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Masukkan detail server MySQL dari cPanel / panel hosting Anda. Koneksi diproses langsung di server backend dengan aman.
+                  Mendukung langsung <strong>Hostinger Web Hosting (PHP + MySQL localhost)</strong> maupun <strong>Node.js / VPS (Remote MySQL)</strong>.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-[11px] font-semibold border border-slate-200 dark:border-slate-700">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Sandi tersimpan aman di server</span>
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {backendRuntime !== 'unknown' && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold border border-emerald-500/20">
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{backendRuntime === 'php-hostinger' ? 'Mode: Hostinger PHP API' : 'Mode: Node.js Backend'}</span>
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-[11px] font-semibold border border-slate-200 dark:border-slate-700">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Sandi tersimpan aman di server</span>
+                </span>
+              </div>
             </div>
 
             <form onSubmit={handleConnectMysql} className="space-y-4">
@@ -587,7 +645,7 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
                     className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
                   />
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Gunakan <code className="font-mono text-emerald-600 dark:text-emerald-400">localhost</code> jika berjalan di hosting yang sama, atau IP/domain server hosting Anda.
+                    Pakai <code className="font-mono text-emerald-600 dark:text-emerald-400">localhost</code> hanya jika aplikasi Node.js berjalan di hosting yang sama. Untuk koneksi remote (mis. Hostinger hPanel / cPanel), isi Host/IP Remote MySQL (contoh: <code className="font-mono">srv1234.hstgr.io</code>) dan izinkan <code className="font-mono">%</code> di Remote MySQL.
                   </p>
                 </div>
 
@@ -670,7 +728,7 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
                     Gunakan Koneksi SSL / TLS (MYSQL_SSL)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Aktifkan jika hosting / cloud MySQL Anda mewajibkan koneksi terenkripsi SSL.
+                    Matikan centang ini untuk hosting cPanel / Hostinger standar kecuali hosting mewajibkan SSL.
                   </p>
                 </div>
                 <input
@@ -725,13 +783,13 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
                   )}
                 </div>
 
-                {configSource === 'runtime' && (
+                {(configSource === 'runtime' || configSource === 'hostinger-php') && (
                   <button
                     type="button"
                     onClick={handleDisconnectRuntime}
                     className="px-3.5 py-2 text-rose-600 hover:text-rose-700 dark:text-rose-400 text-xs font-semibold hover:underline"
                   >
-                    Putus Koneksi Sesi
+                    Putus Koneksi Tersimpan
                   </button>
                 )}
               </div>
@@ -1062,64 +1120,54 @@ MYSQL_SSL="${ssl ? 'true' : 'false'}"`;
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 4: PANDUAN HOSTING CPANEL / VPS / PHPMYADMIN */}
+      {/* TAB 4: PANDUAN HOSTINGER HPANEL & PHPMYADMIN */}
       {/* ==================================================================== */}
       {activeTab === 'guide' && (
         <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-700 shadow-sm space-y-6">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Info className="w-5 h-5 text-emerald-500" />
-              <span>Panduan Menghubungkan MySQL dari Hosting (cPanel / VPS)</span>
+              <span>Panduan Deploy & Database MySQL Hostinger (hPanel)</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Ikuti langkah-langkah berikut agar database MySQL di layanan hosting Anda langsung bekerja bersama website SMP Pancasila Ponokawan.
+              Website ini sudah dilengkapi API PHP bawaan (<code className="font-mono text-emerald-600 dark:text-emerald-400">api/index.php</code>) agar langsung berjalan di Shared Web Hosting Hostinger maupun Node.js VPS.
             </p>
           </div>
 
           <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
-              <p className="font-bold text-sm text-slate-900 dark:text-white">
-                Langkah 1: Buat Database & User di cPanel / Panel Hosting
-              </p>
-              <ol className="list-decimal pl-5 space-y-1">
-                <li>Masuk ke cPanel hosting Anda lalu buka menu <strong>MySQL® Databases</strong>.</li>
-                <li>Buat database baru (misalnya <code className="font-mono text-emerald-600">u123456_smppancasila</code>).</li>
-                <li>Buat MySQL User beserta password-nya, lalu tambahkan user ke database tersebut dengan centang <strong>ALL PRIVILEGES</strong>.</li>
-              </ol>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
-              <p className="font-bold text-sm text-slate-900 dark:text-white">
-                Langkah 2: Izinkan Remote MySQL (Jika Aplikasi Berjalan di Server Terpisah)
-              </p>
-              <p>
-                Jika aplikasi Node.js tidak berada di server yang sama dengan MySQL hosting:
-              </p>
-              <ol className="list-decimal pl-5 space-y-1">
-                <li>Buka menu <strong>Remote MySQL®</strong> di cPanel hosting.</li>
-                <li>Tambahkan IP server aplikasi Anda (atau masukkan <code className="font-mono text-emerald-600">%</code> jika hosting mengizinkan akses remote dari mana saja) lalu klik <strong>Add Host</strong>.</li>
-                <li>Pastikan Host pada Tab 1 diisi domain/IP server hosting Anda (bukan <code className="font-mono">localhost</code>) dan port <code className="font-mono">3306</code> terbuka.</li>
-              </ol>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
-              <p className="font-bold text-sm text-slate-900 dark:text-white">
-                Langkah 3: Hubungkan & Buat 11 Tabel
-              </p>
-              <ol className="list-decimal pl-5 space-y-1">
-                <li>Masukkan Host, Port, Nama Database, Username, dan Password di Tab <strong>1. Koneksi MySQL Hosting</strong> lalu klik <strong>Hubungkan ke MySQL Hosting</strong>.</li>
-                <li>Sistem otomatis membuat 11 tabel sekolah jika belum ada. Anda juga bisa mengunduh <code className="font-mono text-emerald-600">mysql-schema.sql</code> di Tab 2 dan mengimpornya manual melalui <strong>phpMyAdmin</strong>.</li>
-                <li>Buka Tab 3 lalu klik <strong>Upload Semua Data ke MySQL</strong> agar seluruh data awal sekolah langsung masuk ke MySQL hosting Anda.</li>
-              </ol>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-1.5">
+            <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
               <p className="font-bold text-sm text-emerald-900 dark:text-emerald-200">
-                Langkah 4: Simpan Permanen di Hosting Node.js (.env)
+                Cara 1 (Paling Mudah): Upload Langsung ke Web Hosting Hostinger (public_html + PHP + localhost MySQL)
               </p>
-              <p className="text-emerald-800 dark:text-emerald-300">
-                Saat mendeploy aplikasi di cPanel Setup Node.js App atau VPS, salin template <code className="font-mono font-bold">.env</code> dari Tab 1 ke file <code className="font-mono font-bold">.env</code> di server atau ke menu Environment Variables hosting agar koneksi tetap aktif permanen setelah restart.
+              <ol className="list-decimal pl-5 space-y-1">
+                <li>Jalankan <code className="font-mono font-bold">npm run build</code> sehingga terbentuk folder <code className="font-mono font-bold">dist/</code> (berisi website React, <code className="font-mono font-bold">.htaccess</code>, dan folder <code className="font-mono font-bold">api/</code>).</li>
+                <li>Masuk ke <strong>hPanel Hostinger → File Manager → public_html</strong> lalu upload seluruh isi folder <code className="font-mono font-bold">dist/</code> ke dalam <code className="font-mono font-bold">public_html</code>.</li>
+                <li>Buat database &amp; user di <strong>hPanel → Databases → Management</strong> (contoh: <code className="font-mono">u637089879_db_pancasila</code>).</li>
+                <li>Buka website domain Anda → masuk ke <strong>Panel Admin → Database MySQL</strong>, isi Host: <code className="font-mono font-bold">localhost</code>, Port: <code className="font-mono">3306</code>, Nama Database, Username, Password, lalu <strong>matikan centang SSL</strong> dan klik <strong>Hubungkan ke MySQL Hosting</strong>.</li>
+                <li>Sistem otomatis membuat semua 11 tabel dan menyimpan kredensial dengan aman di <code className="font-mono">api/storage/mysql-config.php</code>.</li>
+              </ol>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <p className="font-bold text-sm text-slate-900 dark:text-white">
+                Cara 2: Koneksi Jarak Jauh ke MySQL Hostinger (Dari Preview / VPS / Node.js Terpisah)
               </p>
+              <ol className="list-decimal pl-5 space-y-1">
+                <li>Di hPanel Hostinger, buka menu <strong>Databases → Remote MySQL</strong>.</li>
+                <li>Pilih database Anda, masukkan <code className="font-mono text-emerald-600 font-bold">%</code> (Any Host) atau IP server Node.js Anda, lalu klik <strong>Create</strong>.</li>
+                <li>Salin <strong>Remote MySQL Hostname / IP</strong> yang tertera di hPanel (misal <code className="font-mono">srvXXXX.hstgr.io</code> atau <code className="font-mono">193.xx.xx.xx</code>) — <strong>jangan</strong> isi <code className="font-mono">localhost</code> jika aplikasi berjalan di luar Hostinger.</li>
+                <li>Masukkan hostname tersebut di Tab 1, matikan centang SSL, lalu klik <strong>Hubungkan ke MySQL Hosting</strong>.</li>
+              </ol>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+              <p className="font-bold text-sm text-slate-900 dark:text-white">
+                Langkah Terakhir: Impor &amp; Sinkronkan Data Awal
+              </p>
+              <ol className="list-decimal pl-5 space-y-1">
+                <li>Setelah terhubung, buka Tab <strong>3. Sinkronisasi Data</strong> dan klik <strong>Upload Semua Data ke MySQL</strong> agar seluruh data profil, guru, berita, prestasi, galeri, fasilitas, dan akun admin langsung masuk ke MySQL Hostinger.</li>
+                <li>Jika ingin cek atau backup tabel secara manual, buka <strong>hPanel → phpMyAdmin</strong>.</li>
+              </ol>
             </div>
           </div>
         </div>

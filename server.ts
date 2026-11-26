@@ -111,6 +111,7 @@ app.get('/api/health', async (req, res) => {
 
   res.json({
     status: 'ok',
+    runtime: 'node-express',
     timestamp: new Date().toISOString(),
     storeExists: fs.existsSync(STORE_PATH),
     mysqlConfigured,
@@ -125,6 +126,7 @@ app.get('/api/health', async (req, res) => {
 app.get('/api/mysql/config', (req, res) => {
   const { config, source } = getActiveMysqlConfig();
   res.json({
+    runtime: 'node-express',
     config: config
       ? {
           host: config.host,
@@ -471,6 +473,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    app.use(['/api/storage', '*.php'], (_req, res) => {
+      res.status(403).json({ error: 'Forbidden' });
+    });
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       res.sendFile(path.resolve(distPath, 'index.html'));
