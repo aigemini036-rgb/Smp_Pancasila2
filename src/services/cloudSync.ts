@@ -20,7 +20,7 @@ import {
   saveAgenda,
   saveMediaFiles,
 } from '../utils/storage';
-import { getAdminUsers, saveAdminUsers } from '../utils/auth';
+import { getAuthHeaders, isAuthenticated } from '../utils/auth';
 
 export interface CloudSyncStatus {
   serverConnected: boolean;
@@ -299,21 +299,17 @@ export async function initCloudSync(silent = false): Promise<{
             localStorage.setItem('smp_pancasila_agendas', JSON.stringify(store.agendas));
             serverUpdated = true;
           }
-          if (Array.isArray(store.users) && store.users.length > 0) {
-            localStorage.setItem('smp_pancasila_admin_users_list', JSON.stringify(store.users));
-            serverUpdated = true;
-          }
           if (Array.isArray(store.media) && store.media.length > 0) {
             localStorage.setItem('smp_pancasila_media', JSON.stringify(store.media));
             serverUpdated = true;
           }
 
-          if (store.mysql_connected && store.mysql_empty) {
+          if (store.mysql_connected && store.mysql_empty && isAuthenticated()) {
             // MySQL is connected but still empty: seed MySQL from current data
             await pushAllLocalDataToServer();
           }
-        } else {
-          // Server & MySQL store empty: push initial local data
+        } else if (isAuthenticated()) {
+          // Server & MySQL store empty: push initial local data (only when admin is logged in)
           await pushAllLocalDataToServer();
         }
       }
@@ -374,7 +370,6 @@ export async function pushAllLocalDataToServer(): Promise<{
     gallery_images: getGalleryImages(),
     facilities: getFacilities(),
     agendas: getAgenda(),
-    users: getAdminUsers(),
     media: getMediaFiles(),
     exported_at: new Date().toISOString(),
   };
@@ -388,7 +383,10 @@ export async function pushAllLocalDataToServer(): Promise<{
     const res = await fetch('/api/data', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
       body: JSON.stringify(payload),
     });
     const text = await res.text();
@@ -469,7 +467,6 @@ export function exportBackupJson(): void {
     facilities: getFacilities(),
     agendas: getAgenda(),
     media: getMediaFiles(),
-    users: getAdminUsers(),
   };
 
   const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
@@ -498,7 +495,6 @@ export async function importBackupJson(jsonString: string): Promise<{ success: b
     if (Array.isArray(data.facilities)) saveFacilities(data.facilities);
     if (Array.isArray(data.agendas)) saveAgenda(data.agendas);
     if (Array.isArray(data.media)) saveMediaFiles(data.media);
-    if (Array.isArray(data.users)) saveAdminUsers(data.users);
 
     const pushRes = await pushAllLocalDataToServer();
 

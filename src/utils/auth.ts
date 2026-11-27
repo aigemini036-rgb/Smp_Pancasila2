@@ -1,201 +1,299 @@
 import { AdminUser } from '../types';
 
-const ADMIN_CURRENT_USER_KEY = 'smp_pancasila_admin_user';
-const ADMIN_USERS_LIST_KEY = 'smp_pancasila_admin_users_list';
+// Legacy localStorage keys — wiped proactively so plaintext credentials/tokens are never persisted in browser storage
+const LEGACY_USER_KEY = 'smp_pancasila_admin_user';
+const LEGACY_USERS_LIST_KEY = 'smp_pancasila_admin_users_list';
 
-export const defaultAdminUsers: AdminUser[] = [
-  {
-    id: 'adm-001',
-    full_name: 'Administrator Utama (Super Admin)',
-    email: 'admin@smppancasilaponokawan.sch.id',
-    password: 'admin123',
-    role: 'superadmin',
-    phone: '0812-3456-7890',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
-    status: 'active',
-    last_login: new Date().toISOString(),
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 'adm-002',
-    full_name: 'Humas & Publikasi Sekolah',
-    email: 'humas@smppancasilaponokawan.sch.id',
-    password: 'humas123',
-    role: 'admin',
-    phone: '0813-9876-5432',
-    avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80',
-    status: 'active',
-    last_login: '2026-02-10T09:30:00Z',
-    created_at: '2026-01-15T00:00:00Z',
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 'adm-003',
-    full_name: 'Staf IT & Operator Dapodik',
-    email: 'operator@smppancasilaponokawan.sch.id',
-    password: 'operator123',
-    role: 'operator',
-    phone: '0857-1122-3344',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80',
-    status: 'active',
-    last_login: '2026-02-12T14:15:00Z',
-    created_at: '2026-01-20T00:00:00Z',
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: 'adm-004',
-    full_name: 'Redaktur Berita & Prestasi',
-    email: 'redaksi@smppancasilaponokawan.sch.id',
-    password: 'redaksi123',
-    role: 'editor',
-    phone: '0821-4455-6677',
-    avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=200&q=80',
-    status: 'active',
-    last_login: '2026-02-08T11:20:00Z',
-    created_at: '2026-02-01T00:00:00Z',
-    updated_at: new Date().toISOString(),
-  },
-];
-
-export const defaultAdminUser = defaultAdminUsers[0];
-
-export function getAdminUsers(): AdminUser[] {
-  const stored = localStorage.getItem(ADMIN_USERS_LIST_KEY);
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  localStorage.setItem(ADMIN_USERS_LIST_KEY, JSON.stringify(defaultAdminUsers));
-  return defaultAdminUsers;
-}
-
-export function saveAdminUsers(users: AdminUser[]): void {
-  localStorage.setItem(ADMIN_USERS_LIST_KEY, JSON.stringify(users));
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('smp-trigger-auto-push'));
+function clearLegacyBrowserAuthStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(LEGACY_USER_KEY);
+    localStorage.removeItem(LEGACY_USERS_LIST_KEY);
+  } catch {
+    // ignore storage errors
   }
 }
 
-export function saveAdminUser(user: AdminUser): void {
-  const current = getAdminUsers();
-  const index = current.findIndex((u) => u.id === user.id);
-  if (index >= 0) {
-    current[index] = { ...user, updated_at: new Date().toISOString() };
-  } else {
-    current.unshift({
-      ...user,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    });
-  }
-  saveAdminUsers(current);
+clearLegacyBrowserAuthStorage();
 
-  // If saving the currently logged in user, update session
-  const currentUser = getAuthenticatedUser();
-  if (currentUser && currentUser.id === user.id) {
-    const updatedCurrent = { ...currentUser, ...user, updated_at: new Date().toISOString() };
-    localStorage.setItem(ADMIN_CURRENT_USER_KEY, JSON.stringify(updatedCurrent));
-  }
+// In-memory session state only (never written to localStorage or sessionStorage)
+let authToken: string | null = null;
+let currentAuthUser: AdminUser | null = null;
+let cachedAdminUsers: AdminUser[] = [];
+
+export function getAuthToken(): string | null {
+  return authToken;
 }
 
-export function deleteAdminUser(id: string): { success: boolean; error?: string } {
-  const current = getAdminUsers();
-  const currentUser = getAuthenticatedUser();
-  if (currentUser && currentUser.id === id) {
-    return { success: false, error: 'Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif digunakan.' };
-  }
-  if (current.length <= 1) {
-    return { success: false, error: 'Setidaknya harus ada minimal satu akun Administrator aktif dalam sistem.' };
-  }
-  const filtered = current.filter((u) => u.id !== id);
-  saveAdminUsers(filtered);
-  return { success: true };
+export function isAuthenticated(): boolean {
+  return Boolean(authToken && currentAuthUser);
+}
+
+export function getAuthHeaders(): Record<string, string> {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {};
 }
 
 export function getAuthenticatedUser(): AdminUser | null {
-  const stored = localStorage.getItem(ADMIN_CURRENT_USER_KEY);
-  if (!stored) return null;
-  try {
-    return JSON.parse(stored);
-  } catch {
-    return null;
-  }
+  return currentAuthUser;
 }
 
-export function loginAdmin(email: string, pass: string): { success: boolean; error?: string; user?: AdminUser } {
-  const users = getAdminUsers();
-  const cleanEmail = email.trim().toLowerCase();
-  
-  // Find matching user
-  const found = users.find(
-    (u) => u.email.toLowerCase() === cleanEmail && (u.password ? u.password === pass : pass === 'admin123')
-  );
-
-  if (found) {
-    if (found.status === 'inactive') {
-      return { success: false, error: 'Akun ini sedang dinonaktifkan oleh Super Administrator. Hubungi pengelola sistem.' };
-    }
-    const loggedInUser: AdminUser = {
-      ...found,
-      last_login: new Date().toISOString(),
-    };
-    saveAdminUser(loggedInUser);
-    localStorage.setItem(ADMIN_CURRENT_USER_KEY, JSON.stringify(loggedInUser));
-    return { success: true, user: loggedInUser };
-  }
-
-  // Fallback demo for any @ domain if match not found but valid email format
-  if (cleanEmail.includes('@') && pass.length >= 4) {
-    const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (existing) {
-      return { success: false, error: 'Kata sandi yang Anda masukkan salah. Silakan coba lagi.' };
-    }
-    // Create new temporary session user
-    const newUser: AdminUser = {
-      id: 'adm-' + Date.now(),
-      email: cleanEmail,
-      full_name: cleanEmail.split('@')[0].toUpperCase(),
-      role: 'admin',
-      password: pass,
-      status: 'active',
-      last_login: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    saveAdminUser(newUser);
-    localStorage.setItem(ADMIN_CURRENT_USER_KEY, JSON.stringify(newUser));
-    return { success: true, user: newUser };
-  }
-
-  return {
-    success: false,
-    error: 'Email atau kata sandi tidak valid. Gunakan akun: admin@smppancasilaponokawan.sch.id / admin123',
-  };
+export function getAdminUsers(): AdminUser[] {
+  return cachedAdminUsers;
 }
 
 export function logoutAdmin(): void {
-  localStorage.removeItem(ADMIN_CURRENT_USER_KEY);
+  authToken = null;
+  currentAuthUser = null;
+  cachedAdminUsers = [];
+  clearLegacyBrowserAuthStorage();
 }
 
-export function updateAdminProfile(updated: Partial<AdminUser>): AdminUser {
-  const current = getAuthenticatedUser() || defaultAdminUser;
-  const newProfile = { ...current, ...updated, updated_at: new Date().toISOString() };
-  localStorage.setItem(ADMIN_CURRENT_USER_KEY, JSON.stringify(newProfile));
-  
-  // Also update in users list
-  const users = getAdminUsers();
-  const idx = users.findIndex((u) => u.id === newProfile.id);
-  if (idx >= 0) {
-    users[idx] = newProfile;
-    saveAdminUsers(users);
+export interface AuthStatusResult {
+  hasAdmin: boolean;
+  envAdminConfigured: boolean;
+}
+
+export async function checkAuthStatus(): Promise<AuthStatusResult> {
+  try {
+    const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        hasAdmin: Boolean(data.hasAdmin),
+        envAdminConfigured: Boolean(data.envAdminConfigured),
+      };
+    }
+  } catch {
+    // fallback: assume configured so login form is shown rather than setup
   }
-  
-  return newProfile;
+  return { hasAdmin: true, envAdminConfigured: false };
+}
+
+export async function setupInitialAdmin(
+  fullName: string,
+  email: string,
+  password: string
+): Promise<{ success: boolean; error?: string; user?: AdminUser }> {
+  try {
+    const res = await fetch('/api/auth/setup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        full_name: fullName.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && data.token && data.user) {
+      authToken = data.token;
+      currentAuthUser = data.user as AdminUser;
+      cachedAdminUsers = [currentAuthUser];
+      clearLegacyBrowserAuthStorage();
+      return { success: true, user: currentAuthUser };
+    }
+    return {
+      success: false,
+      error: data.error || 'Gagal mengaktifkan akun Super Administrator pertama.',
+    };
+  } catch {
+    return {
+      success: false,
+      error: 'Tidak dapat terhubung ke server autentikasi. Pastikan server aktif.',
+    };
+  }
+}
+
+export async function loginAdmin(
+  email: string,
+  pass: string
+): Promise<{ success: boolean; error?: string; user?: AdminUser }> {
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password: pass,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && data.token && data.user) {
+      authToken = data.token;
+      currentAuthUser = data.user as AdminUser;
+      clearLegacyBrowserAuthStorage();
+      // Preload sanitized user list in background if permitted
+      if (currentAuthUser.role === 'superadmin' || currentAuthUser.role === 'admin') {
+        fetchAdminUsers().catch(() => {});
+      }
+      return { success: true, user: currentAuthUser };
+    }
+    return {
+      success: false,
+      error: data.error || 'Email atau kata sandi tidak valid. Silakan coba lagi.',
+    };
+  } catch {
+    return {
+      success: false,
+      error: 'Tidak dapat terhubung ke server autentikasi. Pastikan server aktif.',
+    };
+  }
+}
+
+export async function fetchAdminUsers(): Promise<{
+  success: boolean;
+  users: AdminUser[];
+  error?: string;
+}> {
+  if (!authToken) {
+    return { success: false, users: [], error: 'Sesi login diperlukan.' };
+  }
+  try {
+    const res = await fetch('/api/admin/users', {
+      credentials: 'same-origin',
+      headers: { ...getAuthHeaders() },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && Array.isArray(data.users)) {
+      cachedAdminUsers = data.users as AdminUser[];
+      return { success: true, users: cachedAdminUsers };
+    }
+    return {
+      success: false,
+      users: cachedAdminUsers,
+      error: data.error || 'Gagal memuat daftar akun administrator.',
+    };
+  } catch {
+    return {
+      success: false,
+      users: cachedAdminUsers,
+      error: 'Gagal terhubung ke server.',
+    };
+  }
+}
+
+export async function saveAdminUserRemote(
+  user: Partial<AdminUser>
+): Promise<{ success: boolean; user?: AdminUser; users?: AdminUser[]; error?: string }> {
+  if (!authToken) {
+    return { success: false, error: 'Sesi login diperlukan.' };
+  }
+  try {
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(user),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      if (Array.isArray(data.users)) {
+        cachedAdminUsers = data.users as AdminUser[];
+      }
+      if (data.user && currentAuthUser && data.user.id === currentAuthUser.id) {
+        currentAuthUser = data.user as AdminUser;
+      }
+      return { success: true, user: data.user, users: cachedAdminUsers };
+    }
+    return {
+      success: false,
+      error: data.error || 'Gagal menyimpan data akun administrator.',
+    };
+  } catch {
+    return { success: false, error: 'Gagal terhubung ke server.' };
+  }
+}
+
+export async function deleteAdminUserRemote(
+  id: string
+): Promise<{ success: boolean; users?: AdminUser[]; error?: string }> {
+  if (!authToken) {
+    return { success: false, error: 'Sesi login diperlukan.' };
+  }
+  try {
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { ...getAuthHeaders() },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      if (Array.isArray(data.users)) {
+        cachedAdminUsers = data.users as AdminUser[];
+      }
+      return { success: true, users: cachedAdminUsers };
+    }
+    return {
+      success: false,
+      error: data.error || 'Gagal menghapus akun administrator.',
+    };
+  } catch {
+    return { success: false, error: 'Gagal terhubung ke server.' };
+  }
+}
+
+export async function updateMyProfileRemote(
+  updated: Partial<AdminUser>
+): Promise<{ success: boolean; user?: AdminUser; error?: string }> {
+  if (!authToken) {
+    return { success: false, error: 'Sesi login diperlukan.' };
+  }
+  try {
+    const res = await fetch('/api/auth/profile', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(updated),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && data.user) {
+      if (data.token) authToken = data.token;
+      currentAuthUser = data.user as AdminUser;
+      return { success: true, user: currentAuthUser };
+    }
+    return {
+      success: false,
+      error: data.error || 'Gagal memperbarui profil akun.',
+    };
+  } catch {
+    return { success: false, error: 'Gagal terhubung ke server.' };
+  }
+}
+
+export async function changeMyPasswordRemote(
+  oldPassword: string,
+  newPassword: string
+): Promise<{ success: boolean; error?: string; message?: string }> {
+  if (!authToken) {
+    return { success: false, error: 'Sesi login diperlukan.' };
+  }
+  try {
+    const res = await fetch('/api/auth/change-password', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify({ oldPassword, newPassword }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return { success: true, message: data.message };
+    }
+    return {
+      success: false,
+      error: data.error || 'Gagal memperbarui kata sandi.',
+    };
+  } catch {
+    return { success: false, error: 'Gagal terhubung ke server.' };
+  }
 }

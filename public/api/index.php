@@ -701,6 +701,166 @@ function runMysqlWriteWithAutoSetupPhp(PDO $pdo, callable $fn): array {
     }
 }
 
+// -----------------------------------------------------------------------------
+// Server-Side Authentication Helpers (PHP Hostinger Parity)
+// -----------------------------------------------------------------------------
+const SESSION_SECRET_FILE = STORAGE_DIR . '/.session-secret';
+
+function getSessionSecretPhp(): string {
+    $envSecret = getenv('SESSION_SECRET');
+    if (is_string($envSecret) && strlen(trim($envSecret)) >= 16) {
+        return trim($envSecret);
+    }
+    if (file_exists(SESSION_SECRET_FILE)) {
+        $stored = trim((string)@file_get_contents(SESSION_SECRET_FILE));
+        if (strlen($stored) >= 32) {
+            return $stored;
+        }
+    }
+    if (!is_dir(STORAGE_DIR)) {
+        @mkdir(STORAGE_DIR, 0755, true);
+    }
+    $generated = bin2hex(random_bytes(32));
+    @file_put_contents(SESSION_SECRET_FILE, $generated);
+    @chmod(SESSION_SECRET_FILE, 0600);
+    return $generated;
+}
+
+function base64UrlEncodePhp(string $data): string {
+    return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+}
+
+function base64UrlDecodePhp(string $data): string {
+    $rem = strlen($data) % 4;
+    if ($rem > 0) {
+        $data .= str_repeat('=', 4 - $rem);
+    }
+    return base64_decode(strtr($data, '-_', '+/')) ?: '';
+}
+
+function sanitizeAdminUserPhp(array $user): array {
+    unset($user['password']);
+    return $user;
+}
+
+function verifyPasswordPhp(string $candidate, ?string $stored): array {
+    if ($candidate === '' || !is_string($stored) || $stored === '') {
+        return ['valid' => false, 'needsRehash' => false];
+    }
+    // Standard PHP password_hash ($2y$, $argon2...)
+    if (str_starts_with($stored, '$2y$') || str_starts_with($stored, '$2a$') || str_starts_with($stored, '$argon2')) {
+        $ok = password_verify($candidate, $stored);
+        return ['valid' => $ok, 'needsRehash' => $ok && password_needs_rehash($stored, PASSWORD_DEFAULT)];
+    }
+    // Legacy plaintext fallback for existing DB rows (constant-time hash comparison + force upgrade)
+    $ok = hash_equals(hash('sha256', $stored, true), hash('sha256', $candidate, true));
+    return ['valid' => $ok, 'needsRehash' => $ok];
+}
+
+function signAuthTokenPhp(array $user): string {
+    $now = time();
+    $payload = [
+        'uid' => (string)$user['id'],
+        'email' => strtolower((string)$user['email']),
+        'role' => (string)($user['role'] ?? 'admin'),
+        'iat' => $now,
+        'exp' => $now + 43200,
+    ];
+    $encoded = base64UrlEncodePhp(json_encode($payload));
+    $sig = base64UrlEncodePhp(hash_hmac('sha256', $encoded, getSessionSecretPhp(), true));
+    return $encoded . '.' . $sig;
+}
+
+function extractBearerTokenPhp(): ?string {
+    $header = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if ($header === '' && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        foreach ($headers as $k => $v) {
+            if (strtolower((string)$k) === 'authorization') {
+                $header = (string)$v;
+                break;
+            }
+        }
+    }
+    if (preg_match('/^Bearer\s+(.+)$/i', trim($header), $m)) {
+        return trim($m[1]);
+    }
+    return null;
+}
+
+function verifyAuthTokenPhp(string $token): ?array {
+    $parts = explode('.', $token);
+    if (count($parts) !== 2) return null;
+    [$encoded, $providedSig] = $parts;
+    $expectedSig = base64UrlEncodePhp(hash_hmac('sha256', $encoded, getSessionSecretPhp(), true));
+    if (!hash_equals($expectedSig, $providedSig)) return null;
+    $decoded = json_decode(base64UrlDecodePhp($encoded), true);
+    if (!is_array($decoded) || empty($decoded['uid']) || empty($decoded['exp']) || (int)$decoded['exp'] <= time()) {
+        return null;
+    }
+    return $decoded;
+}
+
+function loadAdminUsersPhp(): array {
+    $pdo = getActivePdo();
+    if ($pdo) {
+        $mysqlStore = readAllFromMysqlPhp($pdo);
+        if (is_array($mysqlStore) && !empty($mysqlStore['users']) && is_array($mysqlStore['users'])) {
+            return $mysqlStore['users'];
+        }
+    }
+    $store = readJsonStore();
+    return is_array($store['users'] ?? null) ? $store['users'] : [];
+}
+
+function saveAdminUsersPhp(array $users): void {
+    $store = readJsonStore();
+    $store['users'] = array_values($users);
+    $store['updated_at'] = gmdate('c');
+    writeJsonStore($store);
+
+    $pdo = getActivePdo();
+    if ($pdo) {
+        runMysqlWriteWithAutoSetupPhp($pdo, function () use ($pdo, $users) {
+            replaceMysqlTableRowsPhp($pdo, 'admin_users', array_values($users));
+        });
+    }
+}
+
+function requireAdminAuthPhp(?array $allowedRoles = null): array {
+    $token = extractBearerTokenPhp();
+    if (!$token) {
+        sendJson(['success' => false, 'error' => 'Sesi login diperlukan. Silakan masuk terlebih dahulu.'], 401);
+    }
+    $payload = verifyAuthTokenPhp($token);
+    if (!$payload) {
+        sendJson(['success' => false, 'error' => 'Sesi login tidak valid atau telah berakhir.'], 401);
+    }
+    $users = loadAdminUsersPhp();
+    $matched = null;
+    foreach ($users as $u) {
+        if (($u['id'] ?? '') === $payload['uid']) {
+            $matched = $u;
+            break;
+        }
+    }
+    if (!$matched) {
+        sendJson(['success' => false, 'error' => 'Akun tidak lagi terdaftar. Silakan login kembali.'], 401);
+    }
+    if (($matched['status'] ?? 'active') === 'inactive') {
+        sendJson(['success' => false, 'error' => 'Akun ini telah dinonaktifkan oleh Super Administrator.'], 403);
+    }
+    if ($allowedRoles !== null && !in_array($matched['role'] ?? '', $allowedRoles, true)) {
+        sendJson(['success' => false, 'error' => 'Anda tidak memiliki hak akses untuk tindakan ini.'], 403);
+    }
+    return sanitizeAdminUserPhp($matched);
+}
+
+function stripSensitiveStoreFieldsPhp(array $data): array {
+    unset($data['users'], $data['admin_users']);
+    return $data;
+}
+
 // Parse request method & route
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $route = '';
@@ -716,7 +876,7 @@ $route = rtrim($route, '/');
 if ($route === '') $route = '/';
 
 // -----------------------------------------------------------------------------
-// Route: GET /api/health
+// Route: GET /api/health (Public)
 // -----------------------------------------------------------------------------
 if ($method === 'GET' && $route === '/health') {
     $cfg = getSavedMysqlConfig();
@@ -745,9 +905,314 @@ if ($method === 'GET' && $route === '/health') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: GET /api/mysql/config
+// Auth Routes: /auth/status, /auth/setup, /auth/login, /auth/me, /auth/profile, /auth/change-password
+// -----------------------------------------------------------------------------
+if ($method === 'GET' && $route === '/auth/status') {
+    $users = loadAdminUsersPhp();
+    sendJson([
+        'hasAdmin' => count($users) > 0,
+        'envAdminConfigured' => false,
+    ]);
+}
+
+if ($method === 'POST' && $route === '/auth/setup') {
+    $existing = loadAdminUsersPhp();
+    if (count($existing) > 0) {
+        sendJson(['success' => false, 'error' => 'Akun Administrator sudah dikonfigurasi.'], 403);
+    }
+    $body = getJsonBody();
+    $fullName = trim((string)($body['full_name'] ?? ''));
+    $email = strtolower(trim((string)($body['email'] ?? '')));
+    $password = (string)($body['password'] ?? '');
+
+    if (strlen($fullName) < 2) {
+        sendJson(['success' => false, 'error' => 'Nama lengkap wajib diisi (minimal 2 karakter).'], 400);
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        sendJson(['success' => false, 'error' => 'Format alamat email tidak valid.'], 400);
+    }
+    if (strlen($password) < 8) {
+        sendJson(['success' => false, 'error' => 'Kata sandi wajib minimal 8 karakter.'], 400);
+    }
+
+    $now = gmdate('c');
+    $admin = [
+        'id' => 'adm-' . (string)round(microtime(true) * 1000),
+        'full_name' => $fullName,
+        'email' => $email,
+        'password' => password_hash($password, PASSWORD_DEFAULT),
+        'role' => 'superadmin',
+        'phone' => '',
+        'avatar' => '',
+        'status' => 'active',
+        'last_login' => $now,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ];
+    saveAdminUsersPhp([$admin]);
+    sendJson([
+        'success' => true,
+        'token' => signAuthTokenPhp($admin),
+        'user' => sanitizeAdminUserPhp($admin),
+    ], 201);
+}
+
+if ($method === 'POST' && $route === '/auth/login') {
+    $body = getJsonBody();
+    $email = strtolower(trim((string)($body['email'] ?? '')));
+    $password = (string)($body['password'] ?? '');
+
+    if ($email === '' || $password === '') {
+        sendJson(['success' => false, 'error' => 'Email dan kata sandi wajib diisi.'], 400);
+    }
+
+    $users = loadAdminUsersPhp();
+    $foundIdx = -1;
+    foreach ($users as $idx => $u) {
+        if (strtolower(trim((string)($u['email'] ?? ''))) === $email) {
+            $foundIdx = $idx;
+            break;
+        }
+    }
+
+    if ($foundIdx < 0) {
+        sendJson(['success' => false, 'error' => 'Email atau kata sandi tidak valid. Hanya akun yang sudah terdaftar yang dapat masuk.'], 401);
+    }
+
+    $matched = $users[$foundIdx];
+    $check = verifyPasswordPhp($password, $matched['password'] ?? null);
+    if (!$check['valid']) {
+        sendJson(['success' => false, 'error' => 'Email atau kata sandi tidak valid. Periksa kembali email dan kata sandi Anda.'], 401);
+    }
+    if (($matched['status'] ?? 'active') === 'inactive') {
+        sendJson(['success' => false, 'error' => 'Akun ini sedang dinonaktifkan oleh Super Administrator.'], 403);
+    }
+
+    $now = gmdate('c');
+    $matched['last_login'] = $now;
+    $matched['updated_at'] = $now;
+    if ($check['needsRehash']) {
+        $matched['password'] = password_hash($password, PASSWORD_DEFAULT);
+    }
+    $users[$foundIdx] = $matched;
+    saveAdminUsersPhp($users);
+
+    sendJson([
+        'success' => true,
+        'token' => signAuthTokenPhp($matched),
+        'user' => sanitizeAdminUserPhp($matched),
+    ]);
+}
+
+if ($method === 'GET' && $route === '/auth/me') {
+    $authUser = requireAdminAuthPhp();
+    sendJson(['success' => true, 'user' => $authUser]);
+}
+
+if ($method === 'POST' && $route === '/auth/profile') {
+    $authUser = requireAdminAuthPhp();
+    $body = getJsonBody();
+    $fullName = trim((string)($body['full_name'] ?? $authUser['full_name']));
+    $email = strtolower(trim((string)($body['email'] ?? $authUser['email'])));
+    $phone = trim((string)($body['phone'] ?? ($authUser['phone'] ?? '')));
+    $avatar = (string)($body['avatar'] ?? ($authUser['avatar'] ?? ''));
+
+    if ($fullName === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        sendJson(['success' => false, 'error' => 'Nama lengkap dan email yang valid wajib diisi.'], 400);
+    }
+
+    $users = loadAdminUsersPhp();
+    $foundIdx = -1;
+    foreach ($users as $idx => $u) {
+        if (($u['id'] ?? '') === $authUser['id']) {
+            $foundIdx = $idx;
+        } elseif (strtolower((string)($u['email'] ?? '')) === $email) {
+            sendJson(['success' => false, 'error' => 'Email tersebut sudah digunakan oleh akun lain.'], 409);
+        }
+    }
+    if ($foundIdx < 0) {
+        sendJson(['success' => false, 'error' => 'Akun tidak ditemukan.'], 404);
+    }
+
+    $users[$foundIdx]['full_name'] = $fullName;
+    $users[$foundIdx]['email'] = $email;
+    $users[$foundIdx]['phone'] = $phone;
+    $users[$foundIdx]['avatar'] = $avatar;
+    $users[$foundIdx]['updated_at'] = gmdate('c');
+    saveAdminUsersPhp($users);
+
+    sendJson([
+        'success' => true,
+        'token' => signAuthTokenPhp($users[$foundIdx]),
+        'user' => sanitizeAdminUserPhp($users[$foundIdx]),
+    ]);
+}
+
+if ($method === 'POST' && $route === '/auth/change-password') {
+    $authUser = requireAdminAuthPhp();
+    $body = getJsonBody();
+    $oldPassword = (string)($body['oldPassword'] ?? '');
+    $newPassword = (string)($body['newPassword'] ?? '');
+
+    if ($oldPassword === '') {
+        sendJson(['success' => false, 'error' => 'Kata sandi saat ini wajib diisi.'], 400);
+    }
+    if (strlen($newPassword) < 8) {
+        sendJson(['success' => false, 'error' => 'Kata sandi baru minimal 8 karakter.'], 400);
+    }
+
+    $users = loadAdminUsersPhp();
+    $foundIdx = -1;
+    foreach ($users as $idx => $u) {
+        if (($u['id'] ?? '') === $authUser['id']) {
+            $foundIdx = $idx;
+            break;
+        }
+    }
+    if ($foundIdx < 0) {
+        sendJson(['success' => false, 'error' => 'Akun tidak ditemukan.'], 404);
+    }
+    $check = verifyPasswordPhp($oldPassword, $users[$foundIdx]['password'] ?? null);
+    if (!$check['valid']) {
+        sendJson(['success' => false, 'error' => 'Kata sandi saat ini tidak cocok.'], 401);
+    }
+
+    $users[$foundIdx]['password'] = password_hash($newPassword, PASSWORD_DEFAULT);
+    $users[$foundIdx]['updated_at'] = gmdate('c');
+    saveAdminUsersPhp($users);
+
+    sendJson(['success' => true, 'message' => 'Kata sandi akun Anda berhasil diperbarui.']);
+}
+
+// -----------------------------------------------------------------------------
+// Admin Users Management Routes: /admin/users
+// -----------------------------------------------------------------------------
+if ($method === 'GET' && $route === '/admin/users') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
+    $users = loadAdminUsersPhp();
+    sendJson([
+        'success' => true,
+        'users' => array_map('sanitizeAdminUserPhp', $users),
+    ]);
+}
+
+if ($method === 'POST' && $route === '/admin/users') {
+    $caller = requireAdminAuthPhp(['superadmin', 'admin']);
+    $body = getJsonBody();
+    $id = trim((string)($body['id'] ?? '')) ?: ('adm-' . (string)round(microtime(true) * 1000));
+    $fullName = trim((string)($body['full_name'] ?? ''));
+    $email = strtolower(trim((string)($body['email'] ?? '')));
+    $rawPassword = (string)($body['password'] ?? '');
+    $role = (string)($body['role'] ?? 'admin');
+    $status = (($body['status'] ?? 'active') === 'inactive') ? 'inactive' : 'active';
+
+    if ($fullName === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        sendJson(['success' => false, 'error' => 'Nama lengkap dan email yang valid wajib diisi.'], 400);
+    }
+    if (!in_array($role, ['superadmin', 'admin', 'editor', 'operator'], true)) {
+        sendJson(['success' => false, 'error' => 'Role pengguna tidak valid.'], 400);
+    }
+    if ($role === 'superadmin' && $caller['role'] !== 'superadmin') {
+        sendJson(['success' => false, 'error' => 'Hanya Super Administrator yang dapat menetapkan peran Super Administrator.'], 403);
+    }
+
+    $users = loadAdminUsersPhp();
+    $existingIdx = -1;
+    foreach ($users as $idx => $u) {
+        if (($u['id'] ?? '') === $id) {
+            $existingIdx = $idx;
+        } elseif (strtolower((string)($u['email'] ?? '')) === $email) {
+            sendJson(['success' => false, 'error' => 'Alamat email ini sudah terdaftar pada akun lain.'], 409);
+        }
+    }
+
+    $existing = $existingIdx >= 0 ? $users[$existingIdx] : null;
+    if ($existing && ($existing['role'] ?? '') === 'superadmin' && $caller['role'] !== 'superadmin') {
+        sendJson(['success' => false, 'error' => 'Hanya Super Administrator yang dapat mengubah akun Super Administrator.'], 403);
+    }
+
+    if ($existing) {
+        if ($rawPassword !== '') {
+            if (strlen($rawPassword) < 8) {
+                sendJson(['success' => false, 'error' => 'Kata sandi baru minimal 8 karakter.'], 400);
+            }
+            $finalPass = password_hash($rawPassword, PASSWORD_DEFAULT);
+        } else {
+            $finalPass = (string)($existing['password'] ?? '');
+        }
+    } else {
+        if (strlen($rawPassword) < 8) {
+            sendJson(['success' => false, 'error' => 'Kata sandi wajib diisi (minimal 8 karakter) saat menambah akun baru.'], 400);
+        }
+        $finalPass = password_hash($rawPassword, PASSWORD_DEFAULT);
+    }
+
+    $now = gmdate('c');
+    $record = [
+        'id' => $id,
+        'full_name' => $fullName,
+        'email' => $email,
+        'password' => $finalPass,
+        'role' => $role,
+        'phone' => trim((string)($body['phone'] ?? ($existing['phone'] ?? ''))),
+        'avatar' => (string)($body['avatar'] ?? ($existing['avatar'] ?? '')),
+        'linked_person_id' => (string)($body['linked_person_id'] ?? ($existing['linked_person_id'] ?? '')),
+        'status' => $status,
+        'last_login' => $existing['last_login'] ?? null,
+        'created_at' => $existing['created_at'] ?? $now,
+        'updated_at' => $now,
+    ];
+
+    if ($existingIdx >= 0) {
+        $users[$existingIdx] = $record;
+    } else {
+        array_unshift($users, $record);
+    }
+    saveAdminUsersPhp($users);
+
+    sendJson([
+        'success' => true,
+        'user' => sanitizeAdminUserPhp($record),
+        'users' => array_map('sanitizeAdminUserPhp', $users),
+    ]);
+}
+
+if ($method === 'DELETE' && preg_match('#^/admin/users/([^/]+)$#', $route, $m)) {
+    $caller = requireAdminAuthPhp(['superadmin', 'admin']);
+    $targetId = urldecode($m[1]);
+    if ($caller['id'] === $targetId) {
+        sendJson(['success' => false, 'error' => 'Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif digunakan.'], 400);
+    }
+    $users = loadAdminUsersPhp();
+    $target = null;
+    foreach ($users as $u) {
+        if (($u['id'] ?? '') === $targetId) {
+            $target = $u;
+            break;
+        }
+    }
+    if (!$target) {
+        sendJson(['success' => false, 'error' => 'Akun tidak ditemukan.'], 404);
+    }
+    if (($target['role'] ?? '') === 'superadmin' && $caller['role'] !== 'superadmin') {
+        sendJson(['success' => false, 'error' => 'Hanya Super Administrator yang dapat menghapus akun Super Administrator.'], 403);
+    }
+    if (count($users) <= 1) {
+        sendJson(['success' => false, 'error' => 'Setidaknya harus ada minimal satu akun Administrator aktif dalam sistem.'], 400);
+    }
+    $filtered = array_values(array_filter($users, fn($u) => ($u['id'] ?? '') !== $targetId));
+    saveAdminUsersPhp($filtered);
+    sendJson([
+        'success' => true,
+        'users' => array_map('sanitizeAdminUserPhp', $filtered),
+    ]);
+}
+
+// -----------------------------------------------------------------------------
+// Route: GET /api/mysql/config (Protected)
 // -----------------------------------------------------------------------------
 if ($method === 'GET' && $route === '/mysql/config') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
     $cfg = getSavedMysqlConfig();
     sendJson([
         'runtime' => 'php-hostinger',
@@ -775,9 +1240,10 @@ if ($method === 'GET' && $route === '/mysql/config') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: POST /api/mysql/test
+// Route: POST /api/mysql/test (Protected)
 // -----------------------------------------------------------------------------
 if ($method === 'POST' && $route === '/mysql/test') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
     $body = getJsonBody();
     $hasOverride = !empty($body['host']) && !empty($body['user']) && !empty($body['database']);
     $res = testMysqlConnectionPhp($hasOverride ? $body : null);
@@ -785,9 +1251,10 @@ if ($method === 'POST' && $route === '/mysql/test') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: POST /api/mysql/connect
+// Route: POST /api/mysql/connect (Protected)
 // -----------------------------------------------------------------------------
 if ($method === 'POST' && $route === '/mysql/connect') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
     $body = getJsonBody();
     $host = trim((string)($body['host'] ?? ''));
     $port = (int)($body['port'] ?? 3306) ?: 3306;
@@ -841,17 +1308,19 @@ if ($method === 'POST' && $route === '/mysql/connect') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: POST /api/mysql/setup-tables
+// Route: POST /api/mysql/setup-tables (Protected)
 // -----------------------------------------------------------------------------
 if ($method === 'POST' && $route === '/mysql/setup-tables') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
     $res = setupMysqlTablesPhp();
     sendJson($res, !empty($res['success']) ? 200 : 400);
 }
 
 // -----------------------------------------------------------------------------
-// Route: GET /api/mysql/download-sql
+// Route: GET /api/mysql/download-sql (Protected)
 // -----------------------------------------------------------------------------
 if ($method === 'GET' && $route === '/mysql/download-sql') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
     if (!file_exists(SCHEMA_FILE)) {
         sendJson(['error' => 'File skema mysql-schema.sql tidak ditemukan.'], 404);
     }
@@ -862,9 +1331,10 @@ if ($method === 'GET' && $route === '/mysql/download-sql') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: DELETE /api/mysql/config
+// Route: DELETE /api/mysql/config (Protected)
 // -----------------------------------------------------------------------------
 if ($method === 'DELETE' && $route === '/mysql/config') {
+    requireAdminAuthPhp(['superadmin', 'admin']);
     if (file_exists(CONFIG_FILE)) {
         @unlink(CONFIG_FILE);
     }
@@ -875,26 +1345,26 @@ if ($method === 'DELETE' && $route === '/mysql/config') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: GET /api/data
+// Route: GET /api/data (Public content only — strips admin_users)
 // -----------------------------------------------------------------------------
 if ($method === 'GET' && $route === '/data') {
-    $fallback = readJsonStore();
+    $fallback = stripSensitiveStoreFieldsPhp(readJsonStore());
     $pdo = getActivePdo();
     if ($pdo) {
         $mysqlStore = readAllFromMysqlPhp($pdo);
         if (is_array($mysqlStore)) {
-            $hasData = !empty($mysqlStore['settings'])
-                || !empty($mysqlStore['people'])
-                || !empty($mysqlStore['news'])
-                || !empty($mysqlStore['announcements'])
-                || !empty($mysqlStore['achievements'])
-                || !empty($mysqlStore['galleries'])
-                || !empty($mysqlStore['facilities'])
-                || !empty($mysqlStore['agendas'])
-                || !empty($mysqlStore['users']);
+            $publicMysql = stripSensitiveStoreFieldsPhp($mysqlStore);
+            $hasData = !empty($publicMysql['settings'])
+                || !empty($publicMysql['people'])
+                || !empty($publicMysql['news'])
+                || !empty($publicMysql['announcements'])
+                || !empty($publicMysql['achievements'])
+                || !empty($publicMysql['galleries'])
+                || !empty($publicMysql['facilities'])
+                || !empty($publicMysql['agendas']);
 
             if ($hasData) {
-                $merged = array_merge($fallback, $mysqlStore);
+                $merged = array_merge($fallback, $publicMysql);
                 $merged['mysql_connected'] = true;
                 $merged['mysql_empty'] = false;
                 sendJson($merged);
@@ -909,20 +1379,21 @@ if ($method === 'GET' && $route === '/data') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: POST /api/data/reset
+// Route: POST /api/data/reset (Super Admin only)
 // -----------------------------------------------------------------------------
 if ($method === 'POST' && $route === '/data/reset') {
-    if (file_exists(STORE_FILE)) {
-        @unlink(STORE_FILE);
-    }
-    sendJson(['success' => true, 'message' => 'Data store lokal server berhasil direset.']);
+    requireAdminAuthPhp(['superadmin']);
+    $current = readJsonStore();
+    writeJsonStore(['users' => is_array($current['users'] ?? null) ? $current['users'] : []]);
+    sendJson(['success' => true, 'message' => 'Data store konten lokal server berhasil direset.']);
 }
 
 // -----------------------------------------------------------------------------
-// Route: POST /api/data (Bulk upsert)
+// Route: POST /api/data (Bulk upsert — Protected, never modifies admin_users)
 // -----------------------------------------------------------------------------
 if ($method === 'POST' && $route === '/data') {
-    $incoming = getJsonBody();
+    requireAdminAuthPhp();
+    $incoming = stripSensitiveStoreFieldsPhp(getJsonBody());
     $current = readJsonStore();
     $updated = array_merge($current, $incoming);
     $updated['updated_at'] = gmdate('c');
@@ -961,10 +1432,6 @@ if ($method === 'POST' && $route === '/data') {
             if (isset($incoming['agendas']) && is_array($incoming['agendas'])) {
                 replaceMysqlTableRowsPhp($pdo, 'agendas', $incoming['agendas']);
             }
-            $users = $incoming['users'] ?? ($incoming['admin_users'] ?? null);
-            if (is_array($users)) {
-                replaceMysqlTableRowsPhp($pdo, 'admin_users', $users);
-            }
             $media = $incoming['media'] ?? ($incoming['media_files'] ?? null);
             if (is_array($media)) {
                 replaceMysqlTableRowsPhp($pdo, 'media_files', $media);
@@ -986,10 +1453,14 @@ if ($method === 'POST' && $route === '/data') {
 }
 
 // -----------------------------------------------------------------------------
-// Route: POST /api/data/:table
+// Route: POST /api/data/:table (Protected, blocks admin_users)
 // -----------------------------------------------------------------------------
 if ($method === 'POST' && preg_match('#^/data/([^/]+)$#', $route, $m)) {
+    requireAdminAuthPhp();
     $table = $m[1];
+    if ($table === 'users' || $table === 'admin_users') {
+        sendJson(['error' => 'Pengelolaan akun administrator hanya diizinkan melalui /api/admin/users.'], 403);
+    }
     $payload = getJsonBody();
     $store = readJsonStore();
 
@@ -1029,7 +1500,7 @@ if ($method === 'POST' && preg_match('#^/data/([^/]+)$#', $route, $m)) {
     $pdo = getActivePdo();
     $resolved = resolveTableNamePhp($table);
 
-    if ($pdo && $resolved) {
+    if ($pdo && $resolved && $resolved !== 'admin_users') {
         $writeRes = runMysqlWriteWithAutoSetupPhp($pdo, function () use ($pdo, $resolved, $payload, $store) {
             if ($resolved === 'school_settings') {
                 upsertMysqlRowsPhp($pdo, 'school_settings', $store['settings'] ?? $payload);
@@ -1056,10 +1527,14 @@ if ($method === 'POST' && preg_match('#^/data/([^/]+)$#', $route, $m)) {
 }
 
 // -----------------------------------------------------------------------------
-// Route: DELETE /api/data/:table/:id
+// Route: DELETE /api/data/:table/:id (Protected, blocks admin_users)
 // -----------------------------------------------------------------------------
 if ($method === 'DELETE' && preg_match('#^/data/([^/]+)/([^/]+)$#', $route, $m)) {
+    requireAdminAuthPhp();
     $table = $m[1];
+    if ($table === 'users' || $table === 'admin_users') {
+        sendJson(['error' => 'Penghapusan akun administrator hanya diizinkan melalui /api/admin/users.'], 403);
+    }
     $id = urldecode($m[2]);
     $store = readJsonStore();
 
@@ -1077,7 +1552,7 @@ if ($method === 'DELETE' && preg_match('#^/data/([^/]+)/([^/]+)$#', $route, $m))
     $pdo = getActivePdo();
     $resolved = resolveTableNamePhp($table);
 
-    if ($pdo && $resolved && $id !== '') {
+    if ($pdo && $resolved && $resolved !== 'admin_users' && $id !== '') {
         $writeRes = runMysqlWriteWithAutoSetupPhp($pdo, function () use ($pdo, $resolved, $id) {
             $stmt = $pdo->prepare("DELETE FROM `{$resolved}` WHERE `id` = ?");
             $stmt->execute([$id]);

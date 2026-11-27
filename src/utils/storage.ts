@@ -10,14 +10,19 @@ import {
   MediaFile,
 } from '../types';
 import { assertPermission, Permission } from './permissions';
+import { getAuthHeaders, isAuthenticated } from './auth';
 
 // Helper to asynchronously replicate mutations to central backend server (multi-device sync)
 async function asyncServerUpsert(table: string, data: any) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isAuthenticated()) return;
   try {
     await fetch(`/api/data/${table}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
       body: JSON.stringify(data),
     });
     window.dispatchEvent(new CustomEvent('smp-data-sync-complete'));
@@ -28,10 +33,14 @@ async function asyncServerUpsert(table: string, data: any) {
 }
 
 async function asyncServerDelete(table: string, id: string) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isAuthenticated()) return;
   try {
     await fetch(`/api/data/${table}/${id}`, {
       method: 'DELETE',
+      credentials: 'same-origin',
+      headers: {
+        ...getAuthHeaders(),
+      },
     });
     window.dispatchEvent(new CustomEvent('smp-data-sync-complete'));
     window.dispatchEvent(new CustomEvent('smp-trigger-auto-push'));

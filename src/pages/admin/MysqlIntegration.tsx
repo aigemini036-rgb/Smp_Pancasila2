@@ -35,7 +35,7 @@ import {
   getFacilities,
   getAgenda,
 } from '../../utils/storage';
-import { getAdminUsers } from '../../utils/auth';
+import { getAdminUsers, getAuthHeaders } from '../../utils/auth';
 import {
   isAutoSyncEnabled,
   setAutoSyncEnabled,
@@ -78,6 +78,10 @@ async function safeFetchJson<T = any>(
   const res = await fetch(url, {
     credentials: 'same-origin',
     ...options,
+    headers: {
+      ...getAuthHeaders(),
+      ...(options?.headers || {}),
+    },
   });
   const text = await res.text();
   try {

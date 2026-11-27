@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  getAdminUsers,
-  saveAdminUser,
-  deleteAdminUser,
+  fetchAdminUsers,
+  saveAdminUserRemote,
+  deleteAdminUserRemote,
   getAuthenticatedUser,
-  updateAdminProfile,
+  updateMyProfileRemote,
+  changeMyPasswordRemote,
 } from '../../utils/auth';
 import { getPeople } from '../../utils/storage';
 import { AdminUser, AdminRole, Person } from '../../types';
@@ -72,9 +73,7 @@ export default function ManajemenAkun() {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  const loadData = () => {
-    const userList = getAdminUsers();
-    setUsers(userList);
+  const loadData = async () => {
     setPeople(getPeople());
     const auth = getAuthenticatedUser();
     setCurrentUser(auth);
@@ -85,6 +84,10 @@ export default function ManajemenAkun() {
         phone: auth.phone || '',
         avatar: auth.avatar || '',
       });
+    }
+    const res = await fetchAdminUsers();
+    if (res.success) {
+      setUsers(res.users);
     }
   };
 
@@ -115,12 +118,12 @@ export default function ManajemenAkun() {
   };
 
   const handleOpenEdit = (user: AdminUser) => {
-    setEditingUser({ ...user });
+    setEditingUser({ ...user, password: '' });
     setShowPassword(false);
     setIsModalOpen(true);
   };
 
-  const handleSaveUser = (e: React.FormEvent) => {
+  const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser || !editingUser.full_name || !editingUser.email) {
       showNotification('error', 'Nama lengkap dan email wajib diisi.');
@@ -138,67 +141,91 @@ export default function ManajemenAkun() {
       return;
     }
 
-    const userToSave: AdminUser = {
+    const isExisting = Boolean(editingUser.id && users.some((u) => u.id === editingUser.id));
+    const enteredPassword = (editingUser.password || '').trim();
+
+    if (!isExisting && enteredPassword.length < 8) {
+      showNotification('error', 'Kata sandi wajib diisi minimal 8 karakter untuk akun baru.');
+      return;
+    }
+    if (isExisting && enteredPassword.length > 0 && enteredPassword.length < 8) {
+      showNotification('error', 'Kata sandi baru minimal 8 karakter.');
+      return;
+    }
+
+    const payload: Partial<AdminUser> = {
       id: editingUser.id || 'adm-' + Date.now(),
       full_name: editingUser.full_name.trim(),
       email: editingUser.email.trim().toLowerCase(),
-      password: editingUser.password || 'admin123',
       role: (editingUser.role as AdminRole) || 'admin',
       phone: editingUser.phone || '',
       avatar: editingUser.avatar || '',
       linked_person_id: editingUser.linked_person_id || '',
       status: editingUser.status || 'active',
-      created_at: editingUser.created_at || new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      last_login: editingUser.last_login,
     };
+    if (enteredPassword.length > 0) {
+      payload.password = enteredPassword;
+    }
 
-    saveAdminUser(userToSave);
-    loadData();
+    const res = await saveAdminUserRemote(payload);
+    if (!res.success) {
+      showNotification('error', res.error || 'Gagal menyimpan data akun.');
+      return;
+    }
+
+    await loadData();
     setModalSaved(true);
     setTimeout(() => {
       setModalSaved(false);
       setIsModalOpen(false);
-      showNotification('success', `Akun ${userToSave.full_name} berhasil disimpan!`);
+      showNotification('success', `Akun ${payload.full_name} berhasil disimpan!`);
     }, 800);
   };
 
-  const handleDelete = (id: string, name: string) => {
+  const handleDelete = async (id: string, name: string) => {
     if (!can(Permission.DELETE_USERS) && !can(Permission.MANAGE_USERS)) {
       showNotification('error', 'Akses ditolak: Anda tidak memiliki izin untuk menghapus akun.');
       return;
     }
 
     if (confirm(`Apakah Anda yakin ingin menghapus akun pengelola "${name}"?`)) {
-      const result = deleteAdminUser(id);
+      const result = await deleteAdminUserRemote(id);
       if (result.success) {
         showNotification('success', `Akun ${name} berhasil dihapus.`);
-        loadData();
+        await loadData();
       } else {
         showNotification('error', result.error || 'Gagal menghapus akun.');
       }
     }
   };
 
-  const handleSaveMyProfile = (e: React.FormEvent) => {
+  const handleSaveMyProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const updated = updateAdminProfile({
+    const res = await updateMyProfileRemote({
       full_name: myProfile.full_name.trim(),
       email: myProfile.email.trim().toLowerCase(),
       phone: myProfile.phone.trim(),
       avatar: myProfile.avatar,
     });
-    setCurrentUser(updated);
-    loadData();
+    if (!res.success || !res.user) {
+      showNotification('error', res.error || 'Gagal memperbarui profil akun.');
+      return;
+    }
+    setCurrentUser(res.user);
+    await loadData();
     setProfileSaved(true);
     setTimeout(() => setProfileSaved(false), 3500);
     showNotification('success', 'Profil akun Anda berhasil diperbarui!');
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passForm.newPassword || passForm.newPassword.length < 6) {
-      showNotification('error', 'Kata sandi baru minimal 6 karakter.');
+    if (!passForm.oldPassword) {
+      showNotification('error', 'Kata sandi saat ini wajib diisi.');
+      return;
+    }
+    if (!passForm.newPassword || passForm.newPassword.length < 8) {
+      showNotification('error', 'Kata sandi baru minimal 8 karakter.');
       return;
     }
     if (passForm.newPassword !== passForm.confirmPassword) {
@@ -206,17 +233,16 @@ export default function ManajemenAkun() {
       return;
     }
 
-    if (currentUser) {
-      const updatedUser: AdminUser = {
-        ...currentUser,
-        password: passForm.newPassword,
-      };
-      saveAdminUser(updatedUser);
-      setPassForm({ oldPassword: '', newPassword: '', confirmPassword: '' });
-      setPasswordSaved(true);
-      setTimeout(() => setPasswordSaved(false), 3500);
-      showNotification('success', 'Kata sandi akun Anda berhasil diperbarui!');
+    const res = await changeMyPasswordRemote(passForm.oldPassword, passForm.newPassword);
+    if (!res.success) {
+      showNotification('error', res.error || 'Gagal memperbarui kata sandi.');
+      return;
     }
+
+    setPassForm({ oldPassword: '', newPassword: '', confirmPassword: '' });
+    setPasswordSaved(true);
+    setTimeout(() => setPasswordSaved(false), 3500);
+    showNotification('success', 'Kata sandi akun Anda berhasil diperbarui!');
   };
 
   const getRoleBadge = (role: AdminRole) => {
@@ -528,12 +554,29 @@ export default function ManajemenAkun() {
             <form onSubmit={handleChangePassword} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Kata Sandi Saat Ini *
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Masukkan kata sandi saat ini"
+                  value={passForm.oldPassword}
+                  onChange={(e) =>
+                    setPassForm({ ...passForm, oldPassword: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:border-yellow-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Kata Sandi Baru *
                 </label>
                 <input
                   type="password"
                   required
-                  placeholder="Minimal 6 karakter"
+                  minLength={8}
+                  placeholder="Minimal 8 karakter"
                   value={passForm.newPassword}
                   onChange={(e) =>
                     setPassForm({ ...passForm, newPassword: e.target.value })
@@ -549,6 +592,7 @@ export default function ManajemenAkun() {
                 <input
                   type="password"
                   required
+                  minLength={8}
                   placeholder="Ketik ulang kata sandi baru"
                   value={passForm.confirmPassword}
                   onChange={(e) =>
@@ -651,17 +695,28 @@ export default function ManajemenAkun() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Kata Sandi Login *
+                  {editingUser.id && users.some((u) => u.id === editingUser.id)
+                    ? 'Kata Sandi Baru (Kosongkan jika tidak ingin mengubah)'
+                    : 'Kata Sandi Login * (Minimal 8 karakter)'}
                 </label>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    required
+                    required={!(editingUser.id && users.some((u) => u.id === editingUser.id))}
+                    minLength={
+                      editingUser.id && users.some((u) => u.id === editingUser.id)
+                        ? undefined
+                        : 8
+                    }
                     value={editingUser.password || ''}
                     onChange={(e) =>
                       setEditingUser({ ...editingUser, password: e.target.value })
                     }
-                    placeholder="Kata sandi"
+                    placeholder={
+                      editingUser.id && users.some((u) => u.id === editingUser.id)
+                        ? 'Kosongkan untuk mempertahankan sandi lama'
+                        : 'Minimal 8 karakter'
+                    }
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:border-yellow-500 pr-10"
                   />
                   <button

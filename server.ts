@@ -19,6 +19,23 @@ import {
   REQUIRED_TABLES,
 } from './server/mysql';
 
+import {
+  ServerAdminUser,
+  hashPassword,
+  verifyPassword,
+  timingSafeStringEqual,
+  sanitizeAdminUser,
+  signAuthToken,
+  getEnvAdminConfig,
+  buildEnvSuperAdmin,
+  getClientIp,
+  checkLoginRateLimit,
+  recordLoginFailure,
+  clearLoginFailures,
+  createAuthMiddleware,
+  requireRoles,
+} from './server/auth';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -90,7 +107,42 @@ async function runMysqlWriteWithAutoSetup(fn: () => Promise<void>): Promise<{ ok
 }
 
 // -----------------------------------------------------------------------------
-// API Endpoints: Health & Status
+// Server-Side Admin User Persistence (MySQL primary + store.json fallback)
+// -----------------------------------------------------------------------------
+const VALID_ROLES = new Set<ServerAdminUser['role']>(['superadmin', 'admin', 'editor', 'operator']);
+
+async function loadAdminUsersFromServer(): Promise<ServerAdminUser[]> {
+  if (isMysqlConfigured()) {
+    try {
+      const mysqlStore = await readAllFromMysql();
+      if (mysqlStore && Array.isArray(mysqlStore.users) && mysqlStore.users.length > 0) {
+        return mysqlStore.users as ServerAdminUser[];
+      }
+    } catch (err) {
+      console.warn('[Server Auth] Failed to read admin_users from MySQL, falling back to store.json:', (err as Error).message);
+    }
+  }
+  const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
+  return Array.isArray(store.users) ? (store.users as ServerAdminUser[]) : [];
+}
+
+async function saveAdminUsersToServer(users: ServerAdminUser[]): Promise<void> {
+  const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
+  store.users = users;
+  store.updated_at = new Date().toISOString();
+  writeJsonFile(STORE_PATH, store);
+
+  if (isMysqlConfigured()) {
+    await runMysqlWriteWithAutoSetup(async () => {
+      await replaceMysqlTableRows('admin_users', users);
+    });
+  }
+}
+
+const requireAuth = createAuthMiddleware(loadAdminUsersFromServer);
+
+// -----------------------------------------------------------------------------
+// API Endpoints: Health & Status (Public)
 // -----------------------------------------------------------------------------
 app.get('/api/health', async (req, res) => {
   const { source } = getActiveMysqlConfig();
@@ -121,9 +173,389 @@ app.get('/api/health', async (req, res) => {
 });
 
 // -----------------------------------------------------------------------------
-// API Endpoints: MySQL Hosting Configuration & Schema Setup
+// API Endpoints: Authentication & First-Run Super Admin Setup
 // -----------------------------------------------------------------------------
-app.get('/api/mysql/config', (req, res) => {
+app.get('/api/auth/status', async (_req, res) => {
+  const users = await loadAdminUsersFromServer();
+  const envAdmin = getEnvAdminConfig();
+  res.json({
+    hasAdmin: users.length > 0 || Boolean(envAdmin),
+    envAdminConfigured: Boolean(envAdmin),
+  });
+});
+
+// One-time atomic bootstrap: only works when ZERO admin accounts exist
+app.post('/api/auth/setup', async (req, res) => {
+  const existingUsers = await loadAdminUsersFromServer();
+  const envAdmin = getEnvAdminConfig();
+
+  if (existingUsers.length > 0 || envAdmin) {
+    return res.status(403).json({
+      success: false,
+      error: 'Akun Administrator sudah dikonfigurasi. Silakan masuk menggunakan akun terdaftar.',
+    });
+  }
+
+  const body = req.body || {};
+  const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  if (!fullName || fullName.length < 2) {
+    return res.status(400).json({ success: false, error: 'Nama lengkap wajib diisi (minimal 2 karakter).' });
+  }
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, error: 'Format alamat email tidak valid.' });
+  }
+  if (password.length < 8) {
+    return res.status(400).json({ success: false, error: 'Kata sandi wajib minimal 8 karakter.' });
+  }
+
+  const now = new Date().toISOString();
+  const initialAdmin: ServerAdminUser = {
+    id: `adm-${Date.now()}`,
+    full_name: fullName,
+    email,
+    password: hashPassword(password),
+    role: 'superadmin',
+    phone: '',
+    avatar: '',
+    status: 'active',
+    last_login: now,
+    created_at: now,
+    updated_at: now,
+  };
+
+  await saveAdminUsersToServer([initialAdmin]);
+  const token = signAuthToken(initialAdmin);
+
+  return res.status(201).json({
+    success: true,
+    token,
+    user: sanitizeAdminUser(initialAdmin),
+  });
+});
+
+// Strict server-side login (registered accounts ONLY, no auto-registration, no admin123 fallback)
+app.post('/api/auth/login', async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkLoginRateLimit(ip);
+  if (!limit.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${Math.ceil((limit.retryAfterSec || 60) / 60)} menit.`,
+    });
+  }
+
+  const body = req.body || {};
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  if (!email || !password) {
+    return res.status(400).json({
+      success: false,
+      error: 'Email dan kata sandi wajib diisi.',
+    });
+  }
+
+  // 1. Check optional server-side environment Super Admin credentials
+  const envAdmin = getEnvAdminConfig();
+  if (envAdmin && envAdmin.email === email && timingSafeStringEqual(password, envAdmin.password)) {
+    clearLoginFailures(ip);
+    const envUser = buildEnvSuperAdmin(envAdmin.email);
+    const token = signAuthToken(envUser);
+    return res.json({ success: true, token, user: envUser });
+  }
+
+  // 2. Strictly verify against registered accounts in server store / MySQL
+  const users = await loadAdminUsersFromServer();
+  const idx = users.findIndex((u) => (u.email || '').trim().toLowerCase() === email);
+
+  if (idx === -1) {
+    recordLoginFailure(ip);
+    return res.status(401).json({
+      success: false,
+      error: 'Email atau kata sandi tidak valid. Hanya akun yang sudah terdaftar yang dapat masuk.',
+    });
+  }
+
+  const matched = users[idx];
+  const check = verifyPassword(password, matched.password);
+
+  if (!check.valid) {
+    recordLoginFailure(ip);
+    return res.status(401).json({
+      success: false,
+      error: 'Email atau kata sandi tidak valid. Periksa kembali email dan kata sandi Anda.',
+    });
+  }
+
+  if (matched.status === 'inactive') {
+    return res.status(403).json({
+      success: false,
+      error: 'Akun ini sedang dinonaktifkan oleh Super Administrator. Hubungi pengelola sistem.',
+    });
+  }
+
+  clearLoginFailures(ip);
+
+  // Upgrade legacy plaintext password to scrypt hash automatically & record last_login
+  const now = new Date().toISOString();
+  const updatedUser: ServerAdminUser = {
+    ...matched,
+    password: check.needsRehash ? hashPassword(password) : matched.password,
+    last_login: now,
+    updated_at: now,
+  };
+  users[idx] = updatedUser;
+  await saveAdminUsersToServer(users);
+
+  const token = signAuthToken(updatedUser);
+  return res.json({
+    success: true,
+    token,
+    user: sanitizeAdminUser(updatedUser),
+  });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ success: true, user: req.authUser });
+});
+
+app.post('/api/auth/profile', requireAuth, async (req, res) => {
+  const authUser = req.authUser!;
+  if (authUser.id === 'env-superadmin') {
+    return res.status(400).json({
+      success: false,
+      error: 'Profil akun environment diatur melalui variabel server.',
+    });
+  }
+
+  const body = req.body || {};
+  const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : authUser.full_name;
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : authUser.email;
+  const phone = typeof body.phone === 'string' ? body.phone.trim() : authUser.phone || '';
+  const avatar = typeof body.avatar === 'string' ? body.avatar : authUser.avatar || '';
+
+  if (!fullName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, error: 'Nama lengkap dan email yang valid wajib diisi.' });
+  }
+
+  const users = await loadAdminUsersFromServer();
+  const idx = users.findIndex((u) => u.id === authUser.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, error: 'Akun tidak ditemukan.' });
+  }
+
+  const duplicate = users.find((u) => u.id !== authUser.id && u.email.toLowerCase() === email);
+  if (duplicate) {
+    return res.status(409).json({ success: false, error: 'Email tersebut sudah digunakan oleh akun lain.' });
+  }
+
+  const updated: ServerAdminUser = {
+    ...users[idx],
+    full_name: fullName,
+    email,
+    phone,
+    avatar,
+    updated_at: new Date().toISOString(),
+  };
+  users[idx] = updated;
+  await saveAdminUsersToServer(users);
+
+  const token = signAuthToken(updated);
+  return res.json({
+    success: true,
+    token,
+    user: sanitizeAdminUser(updated),
+  });
+});
+
+app.post('/api/auth/change-password', requireAuth, async (req, res) => {
+  const authUser = req.authUser!;
+  if (authUser.id === 'env-superadmin') {
+    return res.status(400).json({
+      success: false,
+      error: 'Kata sandi akun environment hanya dapat diubah melalui variabel server (ADMIN_PASSWORD).',
+    });
+  }
+
+  const body = req.body || {};
+  const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+  if (!oldPassword) {
+    return res.status(400).json({ success: false, error: 'Kata sandi saat ini wajib diisi.' });
+  }
+  if (newPassword.length < 8) {
+    return res.status(400).json({ success: false, error: 'Kata sandi baru minimal 8 karakter.' });
+  }
+
+  const users = await loadAdminUsersFromServer();
+  const idx = users.findIndex((u) => u.id === authUser.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, error: 'Akun tidak ditemukan.' });
+  }
+
+  const check = verifyPassword(oldPassword, users[idx].password);
+  if (!check.valid) {
+    return res.status(401).json({ success: false, error: 'Kata sandi saat ini tidak cocok.' });
+  }
+
+  users[idx] = {
+    ...users[idx],
+    password: hashPassword(newPassword),
+    updated_at: new Date().toISOString(),
+  };
+  await saveAdminUsersToServer(users);
+
+  return res.json({ success: true, message: 'Kata sandi akun Anda berhasil diperbarui.' });
+});
+
+// -----------------------------------------------------------------------------
+// API Endpoints: Admin User Management (Protected & Role-Checked)
+// -----------------------------------------------------------------------------
+app.get('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), async (_req, res) => {
+  const users = await loadAdminUsersFromServer();
+  res.json({
+    success: true,
+    users: users.map(sanitizeAdminUser),
+  });
+});
+
+app.post('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+  const caller = req.authUser!;
+  const body = req.body || {};
+  const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `adm-${Date.now()}`;
+  const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const rawPassword = typeof body.password === 'string' ? body.password : '';
+  const role = (typeof body.role === 'string' ? body.role : 'admin') as ServerAdminUser['role'];
+  const status = body.status === 'inactive' ? 'inactive' : 'active';
+
+  if (!fullName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, error: 'Nama lengkap dan email yang valid wajib diisi.' });
+  }
+  if (!VALID_ROLES.has(role)) {
+    return res.status(400).json({ success: false, error: 'Role pengguna tidak valid.' });
+  }
+  if (role === 'superadmin' && caller.role !== 'superadmin') {
+    return res.status(403).json({
+      success: false,
+      error: 'Hanya Super Administrator yang dapat menetapkan peran Super Administrator.',
+    });
+  }
+
+  const users = await loadAdminUsersFromServer();
+  const existingIdx = users.findIndex((u) => u.id === id);
+  const existing = existingIdx >= 0 ? users[existingIdx] : null;
+
+  if (existing && existing.role === 'superadmin' && caller.role !== 'superadmin') {
+    return res.status(403).json({
+      success: false,
+      error: 'Hanya Super Administrator yang dapat mengubah akun Super Administrator.',
+    });
+  }
+
+  const emailConflict = users.find((u) => u.id !== id && u.email.toLowerCase() === email);
+  if (emailConflict) {
+    return res.status(409).json({
+      success: false,
+      error: 'Alamat email ini sudah terdaftar pada akun lain.',
+    });
+  }
+
+  let finalPasswordHash: string;
+  if (existing) {
+    if (rawPassword.length > 0) {
+      if (rawPassword.length < 8) {
+        return res.status(400).json({ success: false, error: 'Kata sandi baru minimal 8 karakter.' });
+      }
+      finalPasswordHash = hashPassword(rawPassword);
+    } else {
+      finalPasswordHash = existing.password || '';
+    }
+  } else {
+    if (rawPassword.length < 8) {
+      return res.status(400).json({
+        success: false,
+        error: 'Kata sandi wajib diisi (minimal 8 karakter) saat menambah akun baru.',
+      });
+    }
+    finalPasswordHash = hashPassword(rawPassword);
+  }
+
+  const now = new Date().toISOString();
+  const record: ServerAdminUser = {
+    id,
+    full_name: fullName,
+    email,
+    password: finalPasswordHash,
+    role,
+    phone: typeof body.phone === 'string' ? body.phone.trim() : existing?.phone || '',
+    avatar: typeof body.avatar === 'string' ? body.avatar : existing?.avatar || '',
+    linked_person_id:
+      typeof body.linked_person_id === 'string' ? body.linked_person_id : existing?.linked_person_id || '',
+    status,
+    last_login: existing?.last_login,
+    created_at: existing?.created_at || now,
+    updated_at: now,
+  };
+
+  if (existingIdx >= 0) {
+    users[existingIdx] = record;
+  } else {
+    users.unshift(record);
+  }
+
+  await saveAdminUsersToServer(users);
+  return res.json({
+    success: true,
+    user: sanitizeAdminUser(record),
+    users: users.map(sanitizeAdminUser),
+  });
+});
+
+app.delete('/api/admin/users/:id', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+  const caller = req.authUser!;
+  const targetId = req.params.id;
+  if (caller.id === targetId) {
+    return res.status(400).json({
+      success: false,
+      error: 'Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif digunakan.',
+    });
+  }
+
+  const users = await loadAdminUsersFromServer();
+  const target = users.find((u) => u.id === targetId);
+  if (!target) {
+    return res.status(404).json({ success: false, error: 'Akun tidak ditemukan.' });
+  }
+  if (target.role === 'superadmin' && caller.role !== 'superadmin') {
+    return res.status(403).json({
+      success: false,
+      error: 'Hanya Super Administrator yang dapat menghapus akun Super Administrator.',
+    });
+  }
+  if (users.length <= 1) {
+    return res.status(400).json({
+      success: false,
+      error: 'Setidaknya harus ada minimal satu akun Administrator aktif dalam sistem.',
+    });
+  }
+
+  const filtered = users.filter((u) => u.id !== targetId);
+  await saveAdminUsersToServer(filtered);
+  return res.json({
+    success: true,
+    users: filtered.map(sanitizeAdminUser),
+  });
+});
+
+// -----------------------------------------------------------------------------
+// API Endpoints: MySQL Hosting Configuration & Schema Setup (Protected)
+// -----------------------------------------------------------------------------
+app.get('/api/mysql/config', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
   const { config, source } = getActiveMysqlConfig();
   res.json({
     runtime: 'node-express',
@@ -152,7 +584,7 @@ app.get('/api/mysql/config', (req, res) => {
   });
 });
 
-app.post('/api/mysql/test', async (req, res) => {
+app.post('/api/mysql/test', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
   const body = req.body || {};
   const hasOverride = Boolean(body.host && body.user && body.database);
   const { config: active } = getActiveMysqlConfig();
@@ -225,7 +657,7 @@ function persistMysqlEnv(cfg: {
   }
 }
 
-app.post('/api/mysql/connect', async (req, res) => {
+app.post('/api/mysql/connect', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
   const body = req.body || {};
   const host = typeof body.host === 'string' ? body.host.trim() : '';
   const port = Number(body.port) || 3306;
@@ -263,7 +695,7 @@ app.post('/api/mysql/connect', async (req, res) => {
   });
 });
 
-app.post('/api/mysql/setup-tables', async (req, res) => {
+app.post('/api/mysql/setup-tables', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
   const result = await setupMysqlTables();
   if (!result.success) {
     return res.status(400).json(result);
@@ -271,7 +703,7 @@ app.post('/api/mysql/setup-tables', async (req, res) => {
   return res.json(result);
 });
 
-app.get('/api/mysql/download-sql', (req, res) => {
+app.get('/api/mysql/download-sql', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
   if (!fs.existsSync(MYSQL_SCHEMA_PATH)) {
     return res.status(404).json({ error: 'File skema mysql-schema.sql tidak ditemukan.' });
   }
@@ -281,7 +713,7 @@ app.get('/api/mysql/download-sql', (req, res) => {
   return res.send(sqlContent);
 });
 
-app.delete('/api/mysql/config', async (req, res) => {
+app.delete('/api/mysql/config', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
   await clearRuntimeMysqlConfig();
   res.json({
     success: true,
@@ -292,28 +724,34 @@ app.delete('/api/mysql/config', async (req, res) => {
 // -----------------------------------------------------------------------------
 // API Endpoints: Centralized Data Store (MySQL Hosting + JSON Fallback)
 // -----------------------------------------------------------------------------
+function stripSensitiveStoreFields(obj: Record<string, any>): Record<string, any> {
+  const { users: _u, admin_users: _au, ...publicData } = obj;
+  return publicData;
+}
+
+// Public read of website content (never exposes admin_users or passwords)
 app.get('/api/data', async (req, res) => {
-  const fallbackStore = readJsonFile<Record<string, any>>(STORE_PATH, {});
+  const fallbackStore = stripSensitiveStoreFields(readJsonFile<Record<string, any>>(STORE_PATH, {}));
 
   if (isMysqlConfigured()) {
     const mysqlStore = await readAllFromMysql();
     if (mysqlStore) {
+      const publicMysqlStore = stripSensitiveStoreFields(mysqlStore);
       const hasAnyMysqlData = Boolean(
-        mysqlStore.settings ||
-          (Array.isArray(mysqlStore.people) && mysqlStore.people.length > 0) ||
-          (Array.isArray(mysqlStore.news) && mysqlStore.news.length > 0) ||
-          (Array.isArray(mysqlStore.announcements) && mysqlStore.announcements.length > 0) ||
-          (Array.isArray(mysqlStore.achievements) && mysqlStore.achievements.length > 0) ||
-          (Array.isArray(mysqlStore.galleries) && mysqlStore.galleries.length > 0) ||
-          (Array.isArray(mysqlStore.facilities) && mysqlStore.facilities.length > 0) ||
-          (Array.isArray(mysqlStore.agendas) && mysqlStore.agendas.length > 0) ||
-          (Array.isArray(mysqlStore.users) && mysqlStore.users.length > 0)
+        publicMysqlStore.settings ||
+          (Array.isArray(publicMysqlStore.people) && publicMysqlStore.people.length > 0) ||
+          (Array.isArray(publicMysqlStore.news) && publicMysqlStore.news.length > 0) ||
+          (Array.isArray(publicMysqlStore.announcements) && publicMysqlStore.announcements.length > 0) ||
+          (Array.isArray(publicMysqlStore.achievements) && publicMysqlStore.achievements.length > 0) ||
+          (Array.isArray(publicMysqlStore.galleries) && publicMysqlStore.galleries.length > 0) ||
+          (Array.isArray(publicMysqlStore.facilities) && publicMysqlStore.facilities.length > 0) ||
+          (Array.isArray(publicMysqlStore.agendas) && publicMysqlStore.agendas.length > 0)
       );
 
       if (hasAnyMysqlData) {
         return res.json({
           ...fallbackStore,
-          ...mysqlStore,
+          ...publicMysqlStore,
           mysql_connected: true,
           mysql_empty: false,
         });
@@ -330,9 +768,9 @@ app.get('/api/data', async (req, res) => {
   return res.json(fallbackStore);
 });
 
-// Bulk upsert/merge all tables
-app.post('/api/data', async (req, res) => {
-  const incoming = req.body || {};
+// Bulk upsert/merge all public content tables (Protected — never overwrites admin_users)
+app.post('/api/data', requireAuth, async (req, res) => {
+  const incoming = stripSensitiveStoreFields(req.body || {});
   const current = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
   const updated = {
@@ -375,9 +813,6 @@ app.post('/api/data', async (req, res) => {
       if (Array.isArray(incoming.agendas)) {
         await replaceMysqlTableRows('agendas', incoming.agendas);
       }
-      if (Array.isArray(incoming.users || incoming.admin_users)) {
-        await replaceMysqlTableRows('admin_users', incoming.users || incoming.admin_users);
-      }
       if (Array.isArray(incoming.media || incoming.media_files)) {
         await replaceMysqlTableRows('media_files', incoming.media || incoming.media_files);
       }
@@ -398,15 +833,21 @@ app.post('/api/data', async (req, res) => {
   });
 });
 
-// Table-specific upsert
-app.post('/api/data/:table', async (req, res) => {
+// Table-specific upsert (Protected — blocks direct admin_users writes)
+app.post('/api/data/:table', requireAuth, async (req, res) => {
   const { table } = req.params;
   const payload = req.body;
-  const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
   if (!table) {
     return res.status(400).json({ error: 'Nama tabel diperlukan' });
   }
+  if (table === 'users' || table === 'admin_users') {
+    return res.status(403).json({
+      error: 'Pengelolaan akun administrator hanya diizinkan melalui endpoint /api/admin/users.',
+    });
+  }
+
+  const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
   // Handle settings / school_settings
   if (table === 'settings' || table === 'school_settings') {
@@ -435,7 +876,7 @@ app.post('/api/data/:table', async (req, res) => {
 
   if (isMysqlConfigured()) {
     const resolvedTable = resolveTableName(table);
-    if (resolvedTable) {
+    if (resolvedTable && resolvedTable !== 'admin_users') {
       const writeRes = await runMysqlWriteWithAutoSetup(async () => {
         if (resolvedTable === 'school_settings') {
           await upsertMysqlRows('school_settings', store.settings || payload);
@@ -462,9 +903,15 @@ app.post('/api/data/:table', async (req, res) => {
   });
 });
 
-// Delete item from table
-app.delete('/api/data/:table/:id', async (req, res) => {
+// Delete item from table (Protected — blocks direct admin_users deletes)
+app.delete('/api/data/:table/:id', requireAuth, async (req, res) => {
   const { table, id } = req.params;
+  if (table === 'users' || table === 'admin_users') {
+    return res.status(403).json({
+      error: 'Penghapusan akun administrator hanya diizinkan melalui endpoint /api/admin/users.',
+    });
+  }
+
   const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
   if (Array.isArray(store[table])) {
@@ -478,7 +925,7 @@ app.delete('/api/data/:table/:id', async (req, res) => {
 
   if (isMysqlConfigured()) {
     const resolvedTable = resolveTableName(table);
-    if (resolvedTable) {
+    if (resolvedTable && resolvedTable !== 'admin_users') {
       const writeRes = await runMysqlWriteWithAutoSetup(async () => {
         await deleteMysqlRow(resolvedTable, id);
       });
@@ -497,12 +944,14 @@ app.delete('/api/data/:table/:id', async (req, res) => {
   });
 });
 
-// Reset data store
-app.post('/api/data/reset', (req, res) => {
+// Reset data store (Super Admin only)
+app.post('/api/data/reset', requireAuth, requireRoles('superadmin'), (req, res) => {
   if (fs.existsSync(STORE_PATH)) {
-    fs.unlinkSync(STORE_PATH);
+    const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
+    // Preserve registered admin_users so superadmin doesn't lock out the site on content reset
+    writeJsonFile(STORE_PATH, { users: Array.isArray(store.users) ? store.users : [] });
   }
-  res.json({ success: true, message: 'Data store lokal server berhasil direset.' });
+  res.json({ success: true, message: 'Data store konten lokal server berhasil direset.' });
 });
 
 // -----------------------------------------------------------------------------

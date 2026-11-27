@@ -346,59 +346,5 @@
       "updated_at": "2026-10-17T06:00:37.420Z"
     }
   ],
-  "users": [
-    {
-      "id": "adm-001",
-      "full_name": "Administrator Utama (Super Admin)",
-      "email": "admin@smppancasilaponokawan.sch.id",
-      "password": "admin123",
-      "role": "superadmin",
-      "phone": "0812-3456-7890",
-      "avatar": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
-      "status": "active",
-      "last_login": "2026-10-17T06:00:37.217Z",
-      "created_at": "2026-01-01T00:00:00Z",
-      "updated_at": "2026-10-17T06:00:37.217Z"
-    },
-    {
-      "id": "adm-002",
-      "full_name": "Humas & Publikasi Sekolah",
-      "email": "humas@smppancasilaponokawan.sch.id",
-      "password": "humas123",
-      "role": "admin",
-      "phone": "0813-9876-5432",
-      "avatar": "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80",
-      "status": "active",
-      "last_login": "2026-02-10T09:30:00Z",
-      "created_at": "2026-01-15T00:00:00Z",
-      "updated_at": "2026-10-17T06:00:37.217Z"
-    },
-    {
-      "id": "adm-003",
-      "full_name": "Staf IT & Operator Dapodik",
-      "email": "operator@smppancasilaponokawan.sch.id",
-      "password": "operator123",
-      "role": "operator",
-      "phone": "0857-1122-3344",
-      "avatar": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80",
-      "status": "active",
-      "last_login": "2026-02-12T14:15:00Z",
-      "created_at": "2026-01-20T00:00:00Z",
-      "updated_at": "2026-10-17T06:00:37.217Z"
-    },
-    {
-      "id": "adm-004",
-      "full_name": "Redaktur Berita & Prestasi",
-      "email": "redaksi@smppancasilaponokawan.sch.id",
-      "password": "redaksi123",
-      "role": "editor",
-      "phone": "0821-4455-6677",
-      "avatar": "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=200&q=80",
-      "status": "active",
-      "last_login": "2026-02-08T11:20:00Z",
-      "created_at": "2026-02-01T00:00:00Z",
-      "updated_at": "2026-10-17T06:00:37.217Z"
-    }
-  ],
   "updated_at": "2026-11-27T03:31:53.392Z"
 }
