@@ -162,25 +162,29 @@ export default function PengumumanManager() {
                       <span className="text-[11px] font-bold text-slate-400">Non-Aktif</span>
                     )}
                   </td>
-                  <td className="p-4 text-right space-x-2">
-                    {can(Permission.EDIT_ANNOUNCEMENT) && (
-                      <button
-                        onClick={() => handleOpenEdit(item)}
-                        className="p-1.5 rounded-lg text-slate-600 hover:text-yellow-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-                        title="Edit Pengumuman"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    {can(Permission.DELETE_ANNOUNCEMENT) && (
-                      <button
-                        onClick={() => handleDelete(item.id, item.title)}
-                        className="p-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-                        title="Hapus Pengumuman"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                  <td className="p-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      {can(Permission.EDIT_ANNOUNCEMENT) && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(item)}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-yellow-600 hover:border-yellow-400 hover:bg-yellow-50 dark:hover:bg-slate-700 transition-colors"
+                          title="Edit Pengumuman"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                      )}
+                      {can(Permission.DELETE_ANNOUNCEMENT) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(item.id, item.title)}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                          title="Hapus Pengumuman"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

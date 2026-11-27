@@ -215,39 +215,41 @@ export default function PersonelManager() {
                 <th className="p-4">Kategori</th>
                 <th className="p-4">Jabatan / Mapel</th>
                 <th className="p-4">Pendidikan</th>
-                <th className="p-4">Status Publikasi</th>
-                <th className="p-4 text-right">Aksi</th>
+                <th className="p-4 whitespace-nowrap">Status Publikasi</th>
+                <th className="p-4 text-right whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
               {filtered.map((person) => (
-                <tr key={person.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/50">
-                  <td className="p-4 flex items-center gap-3">
-                    <img
-                      src={person.photo}
-                      alt={person.name}
-                      className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
-                    />
-                    <div>
-                      <p className="font-bold text-slate-900 dark:text-white text-sm">{person.name}</p>
-                      <p className="text-[11px] text-slate-400">{person.nip_nuptk || 'NIP: -'}</p>
-                      {person.website && (
-                        <a
-                          href={person.website.startsWith('http') ? person.website : `https://${person.website}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline mt-0.5"
-                          title={`Kunjungi website: ${person.website}`}
-                        >
-                          <Globe className="w-3 h-3" />
-                          <span>Web Guru</span>
-                          <ExternalLink className="w-2.5 h-2.5" />
-                        </a>
-                      )}
+                <tr key={person.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/50 align-middle">
+                  <td className="p-4">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={person.photo}
+                        alt={person.name}
+                        className="w-10 h-10 rounded-xl object-cover object-top border border-slate-200 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 dark:text-white text-sm">{person.name}</p>
+                        <p className="text-[11px] text-slate-400">{person.nip_nuptk || 'NIP: -'}</p>
+                        {person.website && (
+                          <a
+                            href={person.website.startsWith('http') ? person.website : `https://${person.website}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline mt-0.5"
+                            title={`Kunjungi website: ${person.website}`}
+                          >
+                            <Globe className="w-3 h-3" />
+                            <span>Web Guru</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                   </td>
-                  <td className="p-4">
-                    <span className="px-2.5 py-1 rounded-md bg-yellow-500/10 text-yellow-700 dark:text-yellow-400 font-bold uppercase text-[10px]">
+                  <td className="p-4 whitespace-nowrap">
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-yellow-500/10 text-yellow-700 dark:text-yellow-400 font-bold uppercase text-[10px] whitespace-nowrap">
                       {person.category.replace('_', ' ')}
                     </span>
                   </td>
@@ -260,37 +262,41 @@ export default function PersonelManager() {
                     )}
                   </td>
                   <td className="p-4 text-slate-600 dark:text-slate-400">{person.education}</td>
-                  <td className="p-4">
+                  <td className="p-4 whitespace-nowrap">
                     {person.published ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-green-600 dark:text-green-400">
-                        <Check className="w-3.5 h-3.5" />
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-green-600 dark:text-green-400 whitespace-nowrap">
+                        <Check className="w-3.5 h-3.5 shrink-0" />
                         Tampil di Web
                       </span>
                     ) : (
-                      <span className="text-[11px] font-bold text-slate-400">
+                      <span className="text-[11px] font-bold text-slate-400 whitespace-nowrap">
                         Draft / Tersembunyi
                       </span>
                     )}
                   </td>
-                  <td className="p-4 text-right space-x-2">
-                    {can(Permission.EDIT_PERSONNEL) && (
-                      <button
-                        onClick={() => handleOpenEdit(person)}
-                        className="p-1.5 rounded-lg text-slate-600 hover:text-yellow-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-                        title="Edit Personel"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    {can(Permission.DELETE_PERSONNEL) && (
-                      <button
-                        onClick={() => handleDelete(person.id, person.name)}
-                        className="p-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700"
-                        title="Hapus Personel"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                  <td className="p-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      {can(Permission.EDIT_PERSONNEL) && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(person)}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-yellow-600 hover:border-yellow-400 hover:bg-yellow-50 dark:hover:bg-slate-700 transition-colors"
+                          title="Edit Personel"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                      )}
+                      {can(Permission.DELETE_PERSONNEL) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(person.id, person.name)}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                          title="Hapus Personel"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
