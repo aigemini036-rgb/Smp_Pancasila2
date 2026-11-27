@@ -509,7 +509,8 @@ app.post('/api/data/reset', (req, res) => {
 // Vite Dev Middleware / Static Production Server
 // -----------------------------------------------------------------------------
 async function startServer() {
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isCompiledServer = !__filename.endsWith('.ts');
+  const isProduction = process.env.NODE_ENV === 'production' || isCompiledServer;
 
   if (!isProduction) {
     const { createServer } = await import('vite');
