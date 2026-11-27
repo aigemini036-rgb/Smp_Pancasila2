@@ -173,6 +173,10 @@ function createPdo(array $cfg): PDO {
         PDO::ATTR_TIMEOUT => 8,
     ];
 
+    if (defined('PDO::MYSQL_ATTR_INIT_COMMAND')) {
+        $options[PDO::MYSQL_ATTR_INIT_COMMAND] = 'SET NAMES utf8mb4';
+    }
+
     if (!empty($cfg['ssl'])) {
         if (defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
             $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
@@ -210,7 +214,10 @@ function friendlyMysqlError(Throwable $e, array $target): string {
     if (strpos($lower, 'ssl') !== false) {
         return 'Server MySQL tidak mendukung opsi SSL tersebut. Matikan centang "Gunakan Koneksi SSL / TLS" lalu coba lagi.';
     }
-    if (strpos($lower, 'connection refused') !== false || strpos($lower, '2002') !== false) {
+    if (strpos($lower, 'connection refused') !== false || strpos($lower, 'timed out') !== false || strpos($lower, '2002') !== false) {
+        if ($target['host'] !== 'localhost' && $target['host'] !== '127.0.0.1') {
+            return 'Koneksi ke ' . $target['host'] . ':' . $target['port'] . ' ditolak/timeout. Karena file PHP ini berjalan di server Hostinger, coba ubah Host MySQL menjadi "localhost" atau pastikan Remote MySQL (%) aktif.';
+        }
         return 'Koneksi ke MySQL ditolak (' . $target['host'] . ':' . $target['port'] . '). Pastikan Host MySQL benar (gunakan "localhost" di shared hosting Hostinger).';
     }
     if (strpos($lower, 'getaddrinfo') !== false || strpos($lower, 'name or service not known') !== false) {

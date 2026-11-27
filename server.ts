@@ -179,6 +179,52 @@ app.post('/api/mysql/test', async (req, res) => {
   res.json(result);
 });
 
+// Helper: safely update MYSQL_* keys in .env while preserving other variables
+function persistMysqlEnv(cfg: {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  ssl: boolean;
+}): void {
+  try {
+    const existing = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, 'utf-8') : '';
+    const lines = existing ? existing.split(/\r?\n/) : [];
+    const mysqlKeys = new Set([
+      'MYSQL_HOST',
+      'MYSQL_PORT',
+      'MYSQL_USER',
+      'MYSQL_PASSWORD',
+      'MYSQL_DATABASE',
+      'MYSQL_SSL',
+    ]);
+    const filtered = lines.filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return true;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx === -1) return true;
+      const key = trimmed.slice(0, eqIdx).trim();
+      return !mysqlKeys.has(key);
+    });
+    const escapeEnv = (val: string) => `"${String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    const newEntries = [
+      `MYSQL_HOST=${escapeEnv(cfg.host)}`,
+      `MYSQL_PORT=${cfg.port}`,
+      `MYSQL_USER=${escapeEnv(cfg.user)}`,
+      `MYSQL_PASSWORD=${escapeEnv(cfg.password)}`,
+      `MYSQL_DATABASE=${escapeEnv(cfg.database)}`,
+      `MYSQL_SSL=${cfg.ssl ? 'true' : 'false'}`,
+    ];
+    while (filtered.length > 0 && filtered[filtered.length - 1] === '') {
+      filtered.pop();
+    }
+    fs.writeFileSync(ENV_PATH, [...filtered, ...newEntries, ''].join('\n'), 'utf-8');
+  } catch (err) {
+    console.warn('[Server] Could not persist .env (using runtime config):', (err as Error).message);
+  }
+}
+
 app.post('/api/mysql/connect', async (req, res) => {
   const body = req.body || {};
   const host = typeof body.host === 'string' ? body.host.trim() : '';
@@ -208,6 +254,7 @@ app.post('/api/mysql/connect', async (req, res) => {
   }
 
   await setRuntimeMysqlConfig({ host, port, user, password, database, ssl });
+  persistMysqlEnv({ host, port, user, password, database, ssl });
 
   return res.json({
     ...testRes,

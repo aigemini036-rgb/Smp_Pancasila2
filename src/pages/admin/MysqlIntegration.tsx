@@ -176,8 +176,13 @@ export default function MysqlIntegration() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({}),
           });
-          if (testRes.ok && testRes.data) {
+          if (testRes.data) {
             setTestResult(testRes.data);
+          } else if (testRes.errorMessage) {
+            setTestResult({
+              success: false,
+              message: testRes.errorMessage,
+            });
           }
         }
       }
