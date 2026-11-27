@@ -4,9 +4,10 @@ import { ArrowLeft, Calendar, User, Newspaper } from 'lucide-react';
 import NewsImageReveal from '../../components/public/NewsImageReveal';
 
 export default function BeritaDetail() {
-  const { slug } = useParams<{ slug: string }>();
+  const { id, slug } = useParams<{ id?: string; slug?: string }>();
+  const lookup = slug || id;
   const newsList = getNewsList();
-  const article = newsList.find((n) => n.slug === slug || n.id === slug);
+  const article = newsList.find((n) => n.slug === lookup || n.id === lookup);
 
   if (!article) {
     return (
@@ -30,7 +31,7 @@ export default function BeritaDetail() {
   }
 
   return (
-    <article className="max-w-4xl mx-auto px-4 sm:px-6 space-y-8">
+    <article className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       {/* Back Link */}
       <Link
         to="/berita"

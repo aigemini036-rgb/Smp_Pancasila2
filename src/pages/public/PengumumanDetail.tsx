@@ -3,9 +3,10 @@ import { getAnnouncements } from '../../utils/storage';
 import { ArrowLeft, Calendar, Bell, FileText, Download } from 'lucide-react';
 
 export default function PengumumanDetail() {
-  const { slug } = useParams<{ slug: string }>();
+  const { id, slug } = useParams<{ id?: string; slug?: string }>();
+  const lookup = slug || id;
   const announcements = getAnnouncements();
-  const item = announcements.find((a) => a.slug === slug || a.id === slug);
+  const item = announcements.find((a) => a.slug === lookup || a.id === lookup);
 
   if (!item) {
     return (
