@@ -215,126 +215,137 @@ export default function BeritaManager() {
 
       {/* CRUD Modal */}
       {isModalOpen && editingArticle && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-8 border border-slate-200 dark:border-slate-700 shadow-2xl my-8 space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
-              <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-hidden"
+        >
+          <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 shadow-2xl">
+            {/* Fixed Header */}
+            <div className="shrink-0 flex items-center justify-between px-5 sm:px-7 py-4 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800">
+              <h3 className="font-extrabold text-base sm:text-lg text-slate-900 dark:text-white">
                 {editingArticle.id ? 'Edit Berita / Artikel' : 'Tulis Berita Baru'}
               </h3>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white"
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-slate-700 transition-colors"
+                aria-label="Tutup modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Judul Berita Utama *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editingArticle.title || ''}
-                  onChange={(e) => setEditingArticle({ ...editingArticle, title: e.target.value })}
-                  placeholder="Judul artikel berita..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                />
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4">
+            <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-7 py-5 space-y-4">
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Kategori Berita *
+                    Judul Berita Utama *
                   </label>
                   <input
                     type="text"
                     required
-                    value={editingArticle.category || ''}
-                    onChange={(e) => setEditingArticle({ ...editingArticle, category: e.target.value })}
-                    placeholder="Kegiatan / Prestasi / Akademik"
+                    value={editingArticle.title || ''}
+                    onChange={(e) => setEditingArticle({ ...editingArticle, title: e.target.value })}
+                    placeholder="Judul artikel berita..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                  />
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Kategori Berita *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingArticle.category || ''}
+                      onChange={(e) => setEditingArticle({ ...editingArticle, category: e.target.value })}
+                      placeholder="Kegiatan / Prestasi / Akademik"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Penulis / Redaksi *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingArticle.author_name || ''}
+                      onChange={(e) => setEditingArticle({ ...editingArticle, author_name: e.target.value })}
+                      placeholder="Humas SMP Pancasila"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <ImageUpload
+                    label="Upload Sampul / Thumbnail Berita"
+                    helperText="Format JPG, PNG, WEBP. Drag & drop atau klik untuk memilih gambar sampul berita (Rasio 16:9 disarankan)."
+                    value={editingArticle.thumbnail || ''}
+                    onChange={(dataUrl) => setEditingArticle({ ...editingArticle, thumbnail: dataUrl })}
+                    aspectRatio="video"
                   />
                 </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Penulis / Redaksi *
+                    Isi Konten Berita Lengkap *
                   </label>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={6}
                     required
-                    value={editingArticle.author_name || ''}
-                    onChange={(e) => setEditingArticle({ ...editingArticle, author_name: e.target.value })}
-                    placeholder="Humas SMP Pancasila"
+                    value={editingArticle.content || ''}
+                    onChange={(e) => setEditingArticle({ ...editingArticle, content: e.target.value })}
+                    placeholder="Tuliskan berita lengkap di sini..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                  />
+                  ></textarea>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Tanggal Terbit *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editingArticle.published_at || ''}
+                      onChange={(e) => setEditingArticle({ ...editingArticle, published_at: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Status Publikasi *
+                    </label>
+                    <select
+                      value={editingArticle.status || 'published'}
+                      onChange={(e) =>
+                        setEditingArticle({
+                          ...editingArticle,
+                          status: e.target.value as 'draft' | 'published',
+                        })
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    >
+                      <option value="published">Terbit Publik</option>
+                      <option value="draft">Draft Draf Internal</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <ImageUpload
-                  label="Upload Sampul / Thumbnail Berita"
-                  helperText="Format JPG, PNG, WEBP. Drag & drop atau klik untuk memilih gambar sampul berita (Rasio 16:9 disarankan)."
-                  value={editingArticle.thumbnail || ''}
-                  onChange={(dataUrl) => setEditingArticle({ ...editingArticle, thumbnail: dataUrl })}
-                  aspectRatio="video"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Isi Konten Berita Lengkap *
-                </label>
-                <textarea
-                  rows={6}
-                  required
-                  value={editingArticle.content || ''}
-                  onChange={(e) => setEditingArticle({ ...editingArticle, content: e.target.value })}
-                  placeholder="Tuliskan berita lengkap di sini..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                ></textarea>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Tanggal Terbit *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={editingArticle.published_at || ''}
-                    onChange={(e) => setEditingArticle({ ...editingArticle, published_at: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Status Publikasi *
-                  </label>
-                  <select
-                    value={editingArticle.status || 'published'}
-                    onChange={(e) =>
-                      setEditingArticle({
-                        ...editingArticle,
-                        status: e.target.value as 'draft' | 'published',
-                      })
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                  >
-                    <option value="published">Terbit Publik</option>
-                    <option value="draft">Draft Draf Internal</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-700 flex items-center justify-end gap-2.5">
+              {/* Fixed Footer */}
+              <div className="shrink-0 px-5 sm:px-7 py-4 border-t border-slate-100 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/95 flex flex-wrap items-center justify-end gap-2.5">
                 {modalSaved && (
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-bold animate-in fade-in">
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-bold animate-in fade-in mr-auto">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>Berita Berhasil Disimpan!</span>
                   </div>
@@ -342,7 +353,7 @@ export default function BeritaManager() {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-200/80 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold transition-colors"
                 >
                   Batal
                 </button>
@@ -351,7 +362,7 @@ export default function BeritaManager() {
                   className={`px-5 py-2.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
                     modalSaved
                       ? 'bg-emerald-600 text-white ring-2 ring-emerald-400'
-                      : 'bg-yellow-500 hover:bg-yellow-400 text-slate-900'
+                      : 'bg-yellow-500 hover:bg-yellow-400 text-slate-900 shadow-sm'
                   }`}
                 >
                   {modalSaved ? (

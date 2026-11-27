@@ -301,218 +301,235 @@ export default function PersonelManager() {
 
       {/* CRUD Modal */}
       {isModalOpen && editingPerson && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-8 border border-slate-200 dark:border-slate-700 shadow-2xl my-8 space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
-              <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">
-                {editingPerson.id ? 'Edit Data Personel' : 'Tambah Personel Baru'}
-              </h3>
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-hidden"
+        >
+          <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 shadow-2xl">
+            {/* Fixed Modal Header */}
+            <div className="shrink-0 flex items-center justify-between px-5 sm:px-7 py-4 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800">
+              <div>
+                <h3 className="font-extrabold text-base sm:text-lg text-slate-900 dark:text-white">
+                  {editingPerson.id ? 'Edit Data Personel' : 'Tambah Personel Baru'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Lengkapi biodata, foto profil, dan jabatan personel sekolah.
+                </p>
+              </div>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white"
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-white dark:hover:bg-slate-700 transition-colors"
+                aria-label="Tutup modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4 text-xs">
-              <div className="grid sm:grid-cols-2 gap-4">
+            {/* Form with Scrollable Body + Fixed Footer */}
+            <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-7 py-5 space-y-4">
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Nama Lengkap & Gelar *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingPerson.name || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, name: e.target.value })}
+                      placeholder="Drs. H. Ahmad Wijaya, M.Pd."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Kategori Personel *
+                    </label>
+                    <select
+                      value={editingPerson.category || 'guru'}
+                      onChange={(e) =>
+                        setEditingPerson({
+                          ...editingPerson,
+                          category: e.target.value as CategoryPerson,
+                        })
+                      }
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    >
+                      <option value="kepala_sekolah">Kepala Sekolah</option>
+                      <option value="guru">Guru / Tenaga Pendidik</option>
+                      <option value="staff">Staff / Tata Usaha</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Jabatan *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editingPerson.position || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, position: e.target.value })}
+                      placeholder="Kepala Sekolah / Guru Matematika"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Mata Pelajaran (Jika Guru)
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPerson.subject || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, subject: e.target.value })}
+                      placeholder="Matematika / IPA / Bahasa Indonesia"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      NIP / NUPTK
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPerson.nip_nuptk || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, nip_nuptk: e.target.value })}
+                      placeholder="19750812 200003 1 002"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Pendidikan Terakhir
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPerson.education || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, education: e.target.value })}
+                      placeholder="S1 Pendidikan Matematika Unesa"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Nama Lengkap & Gelar *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editingPerson.name || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, name: e.target.value })}
-                    placeholder="Drs. H. Ahmad Wijaya, M.Pd."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
+                  <ImageUpload
+                    label="Upload Foto Profil Personel"
+                    helperText="Format JPG, PNG, WEBP. Drag & drop atau klik untuk memilih pas foto (Rasio 3:4 portrait disarankan)."
+                    value={editingPerson.photo || ''}
+                    onChange={(dataUrl) => setEditingPerson({ ...editingPerson, photo: dataUrl })}
+                    aspectRatio="portrait"
                   />
                 </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Kategori Personel *
+                    Riwayat Pendidikan (Pisahkan dengan Tanda |)
                   </label>
-                  <select
-                    value={editingPerson.category || 'guru'}
+                  <input
+                    type="text"
+                    value={editingPerson.education_history || ''}
                     onChange={(e) =>
-                      setEditingPerson({
-                        ...editingPerson,
-                        category: e.target.value as CategoryPerson,
-                      })
+                      setEditingPerson({ ...editingPerson, education_history: e.target.value })
                     }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                  >
-                    <option value="kepala_sekolah">Kepala Sekolah</option>
-                    <option value="guru">Guru / Tenaga Pendidik</option>
-                    <option value="staff">Staff / Tata Usaha</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Jabatan *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editingPerson.position || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, position: e.target.value })}
-                    placeholder="Kepala Sekolah / Guru Matematika"
+                    placeholder="S1 Pendidikan Unesa (1998) | S2 Manajemen Pendidikan Unair (2008)"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
                   />
                 </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Mata Pelajaran (Jika Guru)
+                    Riwayat Pekerjaan (Pisahkan dengan Tanda |)
                   </label>
                   <input
                     type="text"
-                    value={editingPerson.subject || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, subject: e.target.value })}
-                    placeholder="Matematika / IPA / Bahasa Indonesia"
+                    value={editingPerson.work_history || ''}
+                    onChange={(e) => setEditingPerson({ ...editingPerson, work_history: e.target.value })}
+                    placeholder="Guru SMP Pancasila (2000 - Sekarang) | Wakasek Kurikulum (2015-2020)"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
                   />
                 </div>
-              </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+                      <Globe className="w-4 h-4 text-blue-500 shrink-0" />
+                      <span>Website / Blog Pribadi Guru (Opsional)</span>
+                    </label>
+                    <input
+                      type="url"
+                      value={editingPerson.website || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, website: e.target.value })}
+                      placeholder="https://namaguru.my.id atau https://namaguru.blogspot.com"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500 text-xs"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Link menuju website pribadi, blog materi pelajaran, atau portofolio guru.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+                      <Mail className="w-4 h-4 text-yellow-500 shrink-0" />
+                      <span>Email / Kontak Personel (Opsional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPerson.contact || ''}
+                      onChange={(e) => setEditingPerson({ ...editingPerson, contact: e.target.value })}
+                      placeholder="nama.guru@smppancasilaponokawan.sch.id"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500 text-xs"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Alamat email resmi atau kontak untuk korespondensi wali murid/siswa.
+                    </p>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    NIP / NUPTK
+                    Ringkasan Biografi / Sambutan
                   </label>
-                  <input
-                    type="text"
-                    value={editingPerson.nip_nuptk || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, nip_nuptk: e.target.value })}
-                    placeholder="19750812 200003 1 002"
+                  <textarea
+                    rows={3}
+                    value={editingPerson.short_bio || ''}
+                    onChange={(e) => setEditingPerson({ ...editingPerson, short_bio: e.target.value })}
+                    placeholder="Deskripsi singkat seputar pengabdian dan prinsip mengajar..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                  />
+                  ></textarea>
                 </div>
 
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Pendidikan Terakhir
+                <div className="flex items-center gap-4 pt-1">
+                  <label className="flex items-center gap-2 font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingPerson.published ?? true}
+                      onChange={(e) =>
+                        setEditingPerson({ ...editingPerson, published: e.target.checked })
+                      }
+                      className="w-4 h-4 rounded text-yellow-500 focus:ring-yellow-500"
+                    />
+                    <span>Tampilkan di Website Publik</span>
                   </label>
-                  <input
-                    type="text"
-                    value={editingPerson.education || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, education: e.target.value })}
-                    placeholder="S1 Pendidikan Matematika Unesa"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                  />
                 </div>
               </div>
 
-              <div>
-                <ImageUpload
-                  label="Upload Foto Profil Personel"
-                  helperText="Format JPG, PNG, WEBP. Drag & drop atau klik untuk memilih pas foto (Rasio 3:4 portrait disarankan)."
-                  value={editingPerson.photo || ''}
-                  onChange={(dataUrl) => setEditingPerson({ ...editingPerson, photo: dataUrl })}
-                  aspectRatio="portrait"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Riwayat Pendidikan (Pisahkan dengan Tanda |)
-                </label>
-                <input
-                  type="text"
-                  value={editingPerson.education_history || ''}
-                  onChange={(e) =>
-                    setEditingPerson({ ...editingPerson, education_history: e.target.value })
-                  }
-                  placeholder="S1 Pendidikan Unesa (1998) | S2 Manajemen Pendidikan Unair (2008)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Riwayat Pekerjaan (Pisahkan dengan Tanda |)
-                </label>
-                <input
-                  type="text"
-                  value={editingPerson.work_history || ''}
-                  onChange={(e) => setEditingPerson({ ...editingPerson, work_history: e.target.value })}
-                  placeholder="Guru SMP Pancasila (2000 - Sekarang) | Wakasek Kurikulum (2015-2020)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                />
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
-                    <Globe className="w-4 h-4 text-blue-500" />
-                    <span>Website / Blog Pribadi Guru (Opsional)</span>
-                  </label>
-                  <input
-                    type="url"
-                    value={editingPerson.website || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, website: e.target.value })}
-                    placeholder="https://namaguru.my.id atau https://namaguru.blogspot.com"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500 text-xs"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Link menuju website pribadi, blog materi pelajaran, atau portofolio guru.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
-                    <Mail className="w-4 h-4 text-yellow-500" />
-                    <span>Email / Kontak Personel (Opsional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={editingPerson.contact || ''}
-                    onChange={(e) => setEditingPerson({ ...editingPerson, contact: e.target.value })}
-                    placeholder="nama.guru@smppancasilaponokawan.sch.id"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500 text-xs"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Alamat email resmi atau kontak untuk korespondensi wali murid/siswa.
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Ringkasan Biografi / Sambutan
-                </label>
-                <textarea
-                  rows={3}
-                  value={editingPerson.short_bio || ''}
-                  onChange={(e) => setEditingPerson({ ...editingPerson, short_bio: e.target.value })}
-                  placeholder="Deskripsi singkat seputar pengabdian dan prinsip mengajar..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-yellow-500"
-                ></textarea>
-              </div>
-
-              <div className="flex items-center gap-4 pt-2">
-                <label className="flex items-center gap-2 font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editingPerson.published ?? true}
-                    onChange={(e) =>
-                      setEditingPerson({ ...editingPerson, published: e.target.checked })
-                    }
-                    className="w-4 h-4 rounded text-yellow-500 focus:ring-yellow-500"
-                  />
-                  <span>Tampilkan di Website Publik</span>
-                </label>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-700 flex items-center justify-end gap-2.5">
+              {/* Fixed Modal Footer */}
+              <div className="shrink-0 px-5 sm:px-7 py-4 border-t border-slate-100 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/95 flex flex-wrap items-center justify-end gap-2.5">
                 {modalSaved && (
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-bold animate-in fade-in">
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-bold animate-in fade-in mr-auto">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>Data Berhasil Disimpan!</span>
                   </div>
@@ -520,7 +537,7 @@ export default function PersonelManager() {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-200/80 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold transition-colors"
                 >
                   Batal
                 </button>
@@ -529,7 +546,7 @@ export default function PersonelManager() {
                   className={`px-5 py-2.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
                     modalSaved
                       ? 'bg-emerald-600 text-white ring-2 ring-emerald-400'
-                      : 'bg-yellow-500 hover:bg-yellow-400 text-slate-900'
+                      : 'bg-yellow-500 hover:bg-yellow-400 text-slate-900 shadow-sm'
                   }`}
                 >
                   {modalSaved ? (
