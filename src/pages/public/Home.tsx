@@ -469,6 +469,7 @@ export default function Home() {
             onNext={handleNextPhoto}
             onPrev={handlePrevPhoto}
             albumTitle={activeGallery?.title}
+            albumDescription={activeGallery?.description}
           />
         </section>
       )}

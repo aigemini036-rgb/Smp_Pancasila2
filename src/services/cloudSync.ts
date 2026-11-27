@@ -41,7 +41,7 @@ let lastMysqlConnected = false;
 let lastMysqlConfigured = false;
 let broadcastChannel: BroadcastChannel | null = null;
 
-const AUTO_SYNC_ENABLED_KEY = 'smp_auto_sync_enabled';
+const AUTO_SYNC_ENABLED_KEY = 'smp_auto_sync_enabled_v2';
 const AUTO_SYNC_INTERVAL_KEY = 'smp_auto_sync_interval_sec';
 const DEFAULT_INTERVAL_SEC = 15;
 
@@ -50,7 +50,7 @@ if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
   try {
     broadcastChannel = new BroadcastChannel('smp_school_sync_broadcast');
     broadcastChannel.onmessage = (event) => {
-      if (event?.data?.type === 'DATA_MUTATED') {
+      if (event?.data?.type === 'DATA_MUTATED' && isAutoSyncEnabled()) {
         initCloudSync(true).catch(() => {});
       }
     };
@@ -96,9 +96,9 @@ export async function refreshMysqlHealthStatus(): Promise<{
 }
 
 export function isAutoSyncEnabled(): boolean {
-  if (typeof window === 'undefined') return true;
+  if (typeof window === 'undefined') return false;
   const val = localStorage.getItem(AUTO_SYNC_ENABLED_KEY);
-  return val === null ? true : val === 'true';
+  return val === 'true';
 }
 
 export function setAutoSyncEnabled(enabled: boolean): void {
@@ -162,7 +162,7 @@ export function startAutoSync(intervalSeconds?: number): void {
   const intervalMs = sec * 1000;
 
   autoSyncTimer = setInterval(() => {
-    if (!document.hidden) {
+    if (!document.hidden && isAutoSyncEnabled()) {
       initCloudSync(false).catch(() => {});
     }
   }, intervalMs);
@@ -179,7 +179,7 @@ export function stopAutoSync(): void {
 }
 
 export function scheduleAutoPush(delayMs = 800): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isAutoSyncEnabled()) return;
 
   if (autoPushDebounceTimer) {
     clearTimeout(autoPushDebounceTimer);
@@ -215,7 +215,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener('online', handleWakeOrFocus);
 
   window.addEventListener('smp-trigger-auto-push', () => {
-    scheduleAutoPush(800);
+    if (isAutoSyncEnabled()) {
+      scheduleAutoPush(800);
+    }
   });
 }
 

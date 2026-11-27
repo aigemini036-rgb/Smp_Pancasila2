@@ -29,6 +29,9 @@ export default function CylinderGallery3D({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartXRef = useRef(0);
   const dragStartYRef = useRef(0);
+  const isPointerDownRef = useRef(false);
+  const hasDraggedRef = useRef(false);
+  const pointerCapturedRef = useRef(false);
   const isTouchHorizontalRef = useRef<boolean | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -50,38 +53,66 @@ export default function CylinderGallery3D({
     setCurrentIndex((prev) => (prev < total - 1 ? prev + 1 : 0));
   }, [total]);
 
-  // Pointer / Mouse Drag Handlers
+  // Pointer / Mouse Drag Handlers (skip touch so dedicated touch handlers run without conflict)
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') return;
     if (total <= 1) return;
     // Don't drag if clicking buttons
     if ((e.target as HTMLElement).closest('button')) return;
-    setIsDragging(true);
+    isPointerDownRef.current = true;
+    hasDraggedRef.current = false;
+    pointerCapturedRef.current = false;
     dragStartXRef.current = e.clientX;
     setDragOffset(0);
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging) return;
+    if (e.pointerType === 'touch' || !isPointerDownRef.current) return;
     const diff = e.clientX - dragStartXRef.current;
-    // Dampen drag slightly for natural inertia
-    setDragOffset(diff * 0.85);
+    if (!hasDraggedRef.current && Math.abs(diff) > 8) {
+      hasDraggedRef.current = true;
+      setIsDragging(true);
+      if (!pointerCapturedRef.current) {
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          pointerCapturedRef.current = true;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    if (hasDraggedRef.current) {
+      // Dampen drag slightly for natural inertia
+      setDragOffset(diff * 0.85);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (!isDragging) return;
+    if (e.pointerType === 'touch' || !isPointerDownRef.current) return;
+    isPointerDownRef.current = false;
+    const wasDragging = hasDraggedRef.current;
     setIsDragging(false);
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
+
+    if (pointerCapturedRef.current) {
+      try {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      pointerCapturedRef.current = false;
     }
 
-    const threshold = 65;
-    if (dragOffset < -threshold) {
-      handleNext();
-    } else if (dragOffset > threshold) {
-      handlePrev();
+    if (wasDragging) {
+      const threshold = 65;
+      if (dragOffset < -threshold) {
+        handleNext();
+      } else if (dragOffset > threshold) {
+        handlePrev();
+      }
+      // Clear drag flag after click phase settles
+      setTimeout(() => {
+        hasDraggedRef.current = false;
+      }, 50);
     }
     setDragOffset(0);
   };
@@ -89,16 +120,17 @@ export default function CylinderGallery3D({
   // Touch Handlers with scroll-protection
   const handleTouchStart = (e: React.TouchEvent) => {
     if (total <= 1) return;
+    if ((e.target as HTMLElement).closest('button')) return;
     const touch = e.touches[0];
     dragStartXRef.current = touch.clientX;
     dragStartYRef.current = touch.clientY;
     isTouchHorizontalRef.current = null;
-    setIsDragging(true);
+    hasDraggedRef.current = false;
     setDragOffset(0);
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDragging) return;
+    if (total <= 1) return;
     const touch = e.touches[0];
     const dx = touch.clientX - dragStartXRef.current;
     const dy = touch.clientY - dragStartYRef.current;
@@ -107,6 +139,10 @@ export default function CylinderGallery3D({
     if (isTouchHorizontalRef.current === null) {
       if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
         isTouchHorizontalRef.current = Math.abs(dx) > Math.abs(dy);
+        if (isTouchHorizontalRef.current) {
+          hasDraggedRef.current = true;
+          setIsDragging(true);
+        }
       }
     }
 
@@ -118,15 +154,18 @@ export default function CylinderGallery3D({
   };
 
   const handleTouchEnd = () => {
-    if (!isDragging) return;
+    const wasHorizontal = isTouchHorizontalRef.current === true;
     setIsDragging(false);
     const threshold = 55;
-    if (isTouchHorizontalRef.current === true) {
+    if (wasHorizontal) {
       if (dragOffset < -threshold) {
         handleNext();
       } else if (dragOffset > threshold) {
         handlePrev();
       }
+      setTimeout(() => {
+        hasDraggedRef.current = false;
+      }, 50);
     }
     setDragOffset(0);
     isTouchHorizontalRef.current = null;
@@ -227,7 +266,7 @@ export default function CylinderGallery3D({
               <div
                 key={`${slotIndex}-${offset}`}
                 onClick={(e) => {
-                  if (isDragging) return;
+                  if (isDragging || hasDraggedRef.current) return;
                   if (isCenter) {
                     onOpenLightbox(currentIndex);
                   } else {
@@ -236,10 +275,11 @@ export default function CylinderGallery3D({
                     if (offset > 0) handleNext();
                   }
                 }}
+                title={isCenter ? 'Klik foto untuk melihat gambar & deskripsi lengkap' : undefined}
                 className={`absolute w-[78%] sm:w-[62%] md:w-[52%] max-w-[620px] aspect-[16/10] sm:aspect-[16/9] rounded-2xl overflow-hidden bg-slate-900 border transition-all pointer-events-auto ${
                   isCenter
-                    ? 'border-yellow-500/40 shadow-2xl ring-1 ring-yellow-500/30'
-                    : 'border-slate-800 shadow-lg hover:opacity-95'
+                    ? 'border-yellow-500/40 shadow-2xl ring-1 ring-yellow-500/30 cursor-pointer'
+                    : 'border-slate-800 shadow-lg hover:opacity-95 cursor-pointer'
                 } ${isDragging ? 'duration-75' : 'duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]'}`}
                 style={{
                   transform: `translateX(${translateX}%) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`,
@@ -257,16 +297,16 @@ export default function CylinderGallery3D({
                 />
 
                 {/* Subtle vignette gradient */}
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/20 to-transparent pointer-events-none" />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent pointer-events-none" />
 
                 {/* Active Focus Overlay & Metadata (Only on center card) */}
                 {isCenter && (
                   <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 flex items-end justify-between gap-4 text-white pointer-events-auto">
-                    <div className="space-y-1 max-w-[80%]">
+                    <div className="space-y-1 max-w-[82%]">
                       <span className="text-[10px] font-mono font-bold text-yellow-400 uppercase tracking-widest block">
                         Foto {currentIndex + 1} dari {total}
                       </span>
-                      <h4 className="text-xs sm:text-base font-bold text-white line-clamp-1 leading-snug">
+                      <h4 className="text-xs sm:text-base font-bold text-white line-clamp-2 leading-snug">
                         {activeImage.caption || albumTitle || 'Dokumentasi Sekolah'}
                       </h4>
                       {albumDescription && (
@@ -284,7 +324,7 @@ export default function CylinderGallery3D({
                       }}
                       className="w-9 h-9 rounded-full bg-yellow-500 hover:bg-yellow-400 text-slate-950 flex items-center justify-center transition-all font-bold shadow-md shrink-0 active:scale-95"
                       aria-label="Buka Gambar Layar Penuh"
-                      title="Perbesar Layar Penuh"
+                      title="Lihat Gambar & Deskripsi Lengkap"
                     >
                       <Maximize2 className="w-4 h-4" />
                     </button>

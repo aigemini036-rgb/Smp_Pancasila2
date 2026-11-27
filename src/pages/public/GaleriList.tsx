@@ -85,27 +85,29 @@ export default function GaleriList() {
         </div>
 
         {/* View Switcher: 3D Cylinder vs Archival Grid */}
-        <div className="flex items-center gap-1 bg-slate-200 dark:bg-slate-800 p-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs self-end">
+        <div className="flex items-center gap-1 bg-slate-200 dark:bg-slate-800 p-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs self-end md:self-center shrink-0">
           <button
+            type="button"
             onClick={() => setViewMode('3d')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap ${
               viewMode === '3d'
                 ? 'bg-yellow-500 text-slate-950 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Layers className="w-3.5 h-3.5 shrink-0" />
             <span>3D Cylinder</span>
           </button>
           <button
+            type="button"
             onClick={() => setViewMode('grid')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors whitespace-nowrap ${
               viewMode === 'grid'
                 ? 'bg-yellow-500 text-slate-950 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Grid className="w-3.5 h-3.5" />
+            <Grid className="w-3.5 h-3.5 shrink-0" />
             <span>Tampilan Grid</span>
           </button>
         </div>
@@ -123,16 +125,6 @@ export default function GaleriList() {
             images={currentImages}
             albumTitle={activeGallery?.title}
             albumDescription={activeGallery?.description}
-            albums={galleries.map((g) => ({
-              id: g.id,
-              title: g.title,
-              count: galleryImages.filter((img) => img.gallery_id === g.id).length,
-            }))}
-            activeAlbumId={activeGallery?.id}
-            onSelectAlbum={(id) => {
-              const target = galleries.find((g) => g.id === id);
-              if (target) setActiveGallery(target);
-            }}
             onOpenLightbox={handleOpenLightbox}
           />
         </div>
@@ -190,6 +182,7 @@ export default function GaleriList() {
         onNext={handleNextPhoto}
         onPrev={handlePrevPhoto}
         albumTitle={activeGallery?.title}
+        albumDescription={activeGallery?.description}
       />
     </div>
   );

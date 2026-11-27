@@ -32,7 +32,7 @@ export default function Header() {
   // Scroll listener for liquid glass transition
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 20);
+      setIsScrolled(window.scrollY > 12);
     };
     handleScroll(); // Initial check on mount
     window.addEventListener('scroll', handleScroll, { passive: true });
@@ -65,46 +65,41 @@ export default function Header() {
   };
 
   return (
-    <header
-      className={`sticky top-0 z-50 text-slate-100 transition-all duration-300 ease-out ${
-        isScrolled
-          ? 'bg-[#0c0d10]/85 backdrop-blur-md border-b border-white/10 shadow-lg shadow-black/20'
-          : 'bg-[#0c0d10]/35 backdrop-blur-sm border-b border-transparent shadow-none'
-      }`}
-    >
+    <>
       {/* 
         ========================================================================
-        TOP BAR: Dark Header Strip matching original UI
+        TOP BAR: Compact Dark Header Strip (scrolls away so white navbar rises to top)
         ========================================================================
       */}
       <div
-        className={`text-yellow-500/90 text-xs py-1.5 px-4 sm:px-8 border-b transition-all duration-300 ease-out ${
-          isScrolled
-            ? 'bg-[#0b0c0e]/85 backdrop-blur-sm border-white/5'
-            : 'bg-[#0b0c0e]/30 border-transparent'
+        className={`bg-[#0b0c0e] text-yellow-500/90 text-[10px] sm:text-[10.5px] leading-tight py-1 px-4 sm:px-6 border-b border-white/5 transition-opacity duration-200 ease-out ${
+          isScrolled ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       >
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4 sm:gap-6 flex-wrap text-xs text-yellow-500/90 font-medium">
-            <span className="flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
-              <span>{settings.address || 'Krian, Kab. Sidoarjo, Jawa Timur'}</span>
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 lg:gap-4 min-w-0 text-yellow-500/90 font-medium">
+            <span
+              className="flex items-center gap-1 min-w-0"
+              title={settings.address || 'Krian, Kab. Sidoarjo, Jawa Timur'}
+            >
+              <MapPin className="w-3 h-3 text-yellow-500 shrink-0" />
+              <span className="truncate">{settings.address || 'Krian, Kab. Sidoarjo, Jawa Timur'}</span>
             </span>
-            <span className="hidden md:flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
+            <span className="hidden md:flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <Phone className="w-3 h-3 text-yellow-500 shrink-0" />
               <span>
                 {settings.phone || '(031) 8971234'} / {settings.whatsapp_number || '0812-3456-7890'}
               </span>
             </span>
-            <span className="hidden lg:flex items-center gap-1.5">
-              <Mail className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
+            <span className="hidden xl:flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <Mail className="w-3 h-3 text-yellow-500 shrink-0" />
               <span>{settings.email || 'info@smppancasilaponokawan.sch.id'}</span>
             </span>
           </div>
 
-          <div className="flex items-center gap-4 text-slate-400 text-xs font-medium">
-            <span className="hidden sm:inline-flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
+          <div className="hidden sm:flex items-center text-slate-400 font-medium shrink-0 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1">
+              <Clock className="w-3 h-3 text-yellow-500 shrink-0" />
               <span>{settings.operating_hours || 'Senin - Jumat: 07.00 - 15.00 WIB'}</span>
             </span>
           </div>
@@ -114,11 +109,10 @@ export default function Header() {
       {/* 
         ========================================================================
         17. ANNOUNCEMENT TRANSITION: Header Ticker Strip
-        Smooth fade + slight slide transition between active school announcements
         ========================================================================
       */}
       {showBannerAnnouncement && activeAnnouncements.length > 0 && (
-        <div className="px-4 sm:px-6 pt-1.5 -mb-0.5">
+        <div className="bg-[#0c0d10] px-4 sm:px-6 pt-1">
           <div className="max-w-7xl mx-auto">
             <AnnouncementTransition
               announcements={activeAnnouncements}
@@ -131,17 +125,24 @@ export default function Header() {
 
       {/* 
         ========================================================================
-        FLOATING NAVBAR PILL: Off-White Liquid Glass Capsule Card
+        STICKY FLOATING NAVBAR PILL: Rises to the very top when scrolled
         ========================================================================
       */}
-      <div className="px-4 sm:px-6 py-2 sm:py-2.5">
-        <div
-          className={`max-w-7xl mx-auto text-slate-900 rounded-2xl md:rounded-3xl border px-4 sm:px-6 py-2 flex items-center justify-between transition-all duration-300 ease-out ${
-            isScrolled
-              ? 'bg-[#f4f4f6]/92 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_12px_28px_rgba(0,0,0,0.14)] border-slate-300/80'
-              : 'bg-[#f4f4f6]/75 backdrop-blur-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_4px_18px_rgba(0,0,0,0.06)] border-white/50'
-          }`}
-        >
+      <header
+        className={`sticky top-0 z-50 text-slate-100 transition-all duration-300 ease-out ${
+          isScrolled
+            ? 'bg-[#0c0d10]/85 backdrop-blur-md border-b border-white/10 shadow-lg shadow-black/20'
+            : 'bg-[#0c0d10]/35 backdrop-blur-sm border-b border-transparent shadow-none'
+        }`}
+      >
+        <div className={`px-4 sm:px-6 transition-all duration-300 ease-out ${isScrolled ? 'py-1.5' : 'py-1.5 sm:py-2'}`}>
+          <div
+            className={`max-w-7xl mx-auto text-slate-900 rounded-2xl md:rounded-3xl border px-4 sm:px-6 py-2 flex items-center justify-between transition-all duration-300 ease-out ${
+              isScrolled
+                ? 'bg-[#f4f4f6]/92 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_12px_28px_rgba(0,0,0,0.14)] border-slate-300/80'
+                : 'bg-[#f4f4f6]/75 backdrop-blur-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_4px_18px_rgba(0,0,0,0.06)] border-white/50'
+            }`}
+          >
           {/* School Brand Identity */}
           <Link to="/" className="flex items-center gap-3 group shrink-0">
             <SchoolLogo
@@ -607,5 +608,6 @@ export default function Header() {
         )}
       </AnimatePresence>
     </header>
+    </>
   );
 }
