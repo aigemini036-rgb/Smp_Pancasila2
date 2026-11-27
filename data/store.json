@@ -346,5 +346,63 @@
       "updated_at": "2026-10-17T06:00:37.420Z"
     }
   ],
-  "updated_at": "2026-11-27T03:31:53.392Z"
+  "updated_at": "2026-11-27T21:22:21.814Z",
+  "users": [
+    {
+      "id": "adm-001",
+      "full_name": "Administrator Utama (Super Admin)",
+      "email": "admin@smppancasilaponokawan.sch.id",
+      "password": "scrypt$824865340e5c6c340fd63c363b2791a8$3b80e267b328e68d5f63c42d3cbec8e0926550e363ce33c00a2afd5587e81c53dde7ae87661eb733f0a23a86a09952a2f888841beb1eb02c154a64a287e251e6",
+      "role": "superadmin",
+      "avatar": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
+      "phone": "0812-3456-7890",
+      "linked_person_id": null,
+      "status": "active",
+      "last_login": "2026-11-27T21:22:21.814Z",
+      "created_at": null,
+      "updated_at": "2026-11-27T21:22:21.814Z"
+    },
+    {
+      "id": "adm-002",
+      "full_name": "Humas & Publikasi Sekolah",
+      "email": "humas@smppancasilaponokawan.sch.id",
+      "password": "humas123",
+      "role": "admin",
+      "avatar": "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80",
+      "phone": "0813-9876-5432",
+      "linked_person_id": null,
+      "status": "active",
+      "last_login": null,
+      "created_at": null,
+      "updated_at": null
+    },
+    {
+      "id": "adm-003",
+      "full_name": "Staf IT & Operator Dapodik",
+      "email": "operator@smppancasilaponokawan.sch.id",
+      "password": "operator123",
+      "role": "operator",
+      "avatar": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80",
+      "phone": "0857-1122-3344",
+      "linked_person_id": null,
+      "status": "active",
+      "last_login": null,
+      "created_at": null,
+      "updated_at": null
+    },
+    {
+      "id": "adm-004",
+      "full_name": "Redaktur Berita & Prestasi",
+      "email": "redaksi@smppancasilaponokawan.sch.id",
+      "password": "redaksi123",
+      "role": "editor",
+      "avatar": "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=200&q=80",
+      "phone": "0821-4455-6677",
+      "linked_person_id": null,
+      "status": "active",
+      "last_login": null,
+      "created_at": null,
+      "updated_at": null
+    }
+  ]
 }

@@ -260,48 +260,56 @@ export function createAuthMiddleware(
   loadUsers: () => Promise<ServerAdminUser[]>
 ) {
   return async function requireAuth(req: Request, res: Response, next: NextFunction) {
-    const token = extractBearerToken(req);
-    if (!token) {
-      return res.status(401).json({
-        success: false,
-        error: 'Sesi login diperlukan. Silakan masuk terlebih dahulu.',
-      });
-    }
+    try {
+      const token = extractBearerToken(req);
+      if (!token) {
+        return res.status(401).json({
+          success: false,
+          error: 'Sesi login diperlukan. Silakan masuk terlebih dahulu.',
+        });
+      }
 
-    const payload = verifyAuthToken(token);
-    if (!payload) {
-      return res.status(401).json({
-        success: false,
-        error: 'Sesi login tidak valid atau telah berakhir. Silakan login kembali.',
-      });
-    }
+      const payload = verifyAuthToken(token);
+      if (!payload) {
+        return res.status(401).json({
+          success: false,
+          error: 'Sesi login tidak valid atau telah berakhir. Silakan login kembali.',
+        });
+      }
 
-    const envAdmin = getEnvAdminConfig();
-    if (payload.uid === 'env-superadmin' && envAdmin && envAdmin.email === payload.email) {
+      const envAdmin = getEnvAdminConfig();
+      if (payload.uid === 'env-superadmin' && envAdmin && envAdmin.email === payload.email) {
+        req.authPayload = payload;
+        req.authUser = buildEnvSuperAdmin(envAdmin.email);
+        return next();
+      }
+
+      const users = await loadUsers();
+      const matched = users.find((u) => u.id === payload.uid);
+      if (!matched) {
+        return res.status(401).json({
+          success: false,
+          error: 'Akun tidak lagi terdaftar. Silakan login kembali.',
+        });
+      }
+
+      if (matched.status === 'inactive') {
+        return res.status(403).json({
+          success: false,
+          error: 'Akun ini telah dinonaktifkan oleh Super Administrator.',
+        });
+      }
+
       req.authPayload = payload;
-      req.authUser = buildEnvSuperAdmin(envAdmin.email);
+      req.authUser = sanitizeAdminUser(matched);
       return next();
-    }
-
-    const users = await loadUsers();
-    const matched = users.find((u) => u.id === payload.uid);
-    if (!matched) {
-      return res.status(401).json({
+    } catch (err) {
+      console.error('[Server Auth Middleware Error]:', (err as Error)?.message || err);
+      return res.status(500).json({
         success: false,
-        error: 'Akun tidak lagi terdaftar. Silakan login kembali.',
+        error: 'Terjadi gangguan saat memverifikasi sesi login. Silakan coba lagi.',
       });
     }
-
-    if (matched.status === 'inactive') {
-      return res.status(403).json({
-        success: false,
-        error: 'Akun ini telah dinonaktifkan oleh Super Administrator.',
-      });
-    }
-
-    req.authPayload = payload;
-    req.authUser = sanitizeAdminUser(matched);
-    return next();
   };
 }
 

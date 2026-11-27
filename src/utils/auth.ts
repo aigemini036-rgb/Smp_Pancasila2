@@ -53,18 +53,104 @@ export interface AuthStatusResult {
   envAdminConfigured: boolean;
 }
 
-export async function checkAuthStatus(): Promise<AuthStatusResult> {
-  try {
-    const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
-    if (res.ok) {
-      const data = await res.json();
+interface ParsedAuthResponse<T = Record<string, any>> {
+  ok: boolean;
+  status: number;
+  isJson: boolean;
+  data: T | null;
+  diagnosticError?: string;
+}
+
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+async function fetchAuthJson<T = Record<string, any>>(
+  url: string,
+  options?: RequestInit,
+  retries = 1
+): Promise<ParsedAuthResponse<T>> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        credentials: 'include',
+        ...options,
+      });
+
+      const text = await res.text();
+      let parsed: T | null = null;
+      let isJson = false;
+      if (text) {
+        try {
+          parsed = JSON.parse(text) as T;
+          isJson = parsed !== null && typeof parsed === 'object';
+        } catch {
+          isJson = false;
+        }
+      }
+
+      if (!isJson && TRANSIENT_STATUSES.has(res.status) && attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        continue;
+      }
+
+      if (!isJson) {
+        if (res.status === 403) {
+          return {
+            ok: false,
+            status: res.status,
+            isJson: false,
+            data: null,
+            diagnosticError:
+              'Sesi pratinjau/server ditolak (HTTP 403). Silakan muat ulang (refresh) halaman browser lalu coba login kembali.',
+          };
+        }
+        return {
+          ok: false,
+          status: res.status,
+          isJson: false,
+          data: null,
+          diagnosticError: `Server autentikasi merespons non-JSON (HTTP ${res.status}). Silakan muat ulang halaman lalu coba kembali.`,
+        };
+      }
+
       return {
-        hasAdmin: Boolean(data.hasAdmin),
-        envAdminConfigured: Boolean(data.envAdminConfigured),
+        ok: res.ok,
+        status: res.status,
+        isJson: true,
+        data: parsed,
+      };
+    } catch {
+      if (attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        continue;
+      }
+      return {
+        ok: false,
+        status: 0,
+        isJson: false,
+        data: null,
+        diagnosticError: 'Tidak dapat terhubung ke server autentikasi. Pastikan server aktif lalu muat ulang halaman.',
       };
     }
-  } catch {
-    // fallback: assume configured so login form is shown rather than setup
+  }
+
+  return {
+    ok: false,
+    status: 0,
+    isJson: false,
+    data: null,
+    diagnosticError: 'Gagal menghubungi server autentikasi.',
+  };
+}
+
+export async function checkAuthStatus(): Promise<AuthStatusResult> {
+  const result = await fetchAuthJson<{ hasAdmin?: boolean; envAdminConfigured?: boolean }>(
+    '/api/auth/status'
+  );
+  if (result.ok && result.data) {
+    return {
+      hasAdmin: Boolean(result.data.hasAdmin),
+      envAdminConfigured: Boolean(result.data.envAdminConfigured),
+    };
   }
   return { hasAdmin: true, envAdminConfigured: false };
 }
@@ -74,72 +160,74 @@ export async function setupInitialAdmin(
   email: string,
   password: string
 ): Promise<{ success: boolean; error?: string; user?: AdminUser }> {
-  try {
-    const res = await fetch('/api/auth/setup', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        full_name: fullName.trim(),
-        email: email.trim().toLowerCase(),
-        password,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && data.token && data.user) {
-      authToken = data.token;
-      currentAuthUser = data.user as AdminUser;
-      cachedAdminUsers = [currentAuthUser];
-      clearLegacyBrowserAuthStorage();
-      return { success: true, user: currentAuthUser };
-    }
-    return {
-      success: false,
-      error: data.error || 'Gagal mengaktifkan akun Super Administrator pertama.',
-    };
-  } catch {
-    return {
-      success: false,
-      error: 'Tidak dapat terhubung ke server autentikasi. Pastikan server aktif.',
-    };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    token?: string;
+    user?: AdminUser;
+    error?: string;
+  }>('/api/auth/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: fullName.trim(),
+      email: email.trim().toLowerCase(),
+      password,
+    }),
+  });
+
+  if (result.ok && result.data?.success && result.data.token && result.data.user) {
+    authToken = result.data.token;
+    currentAuthUser = result.data.user;
+    cachedAdminUsers = [currentAuthUser];
+    clearLegacyBrowserAuthStorage();
+    return { success: true, user: currentAuthUser };
   }
+
+  return {
+    success: false,
+    error:
+      result.data?.error ||
+      result.diagnosticError ||
+      'Gagal mengaktifkan akun Super Administrator pertama.',
+  };
 }
 
 export async function loginAdmin(
   email: string,
   pass: string
 ): Promise<{ success: boolean; error?: string; user?: AdminUser }> {
-  try {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: email.trim().toLowerCase(),
-        password: pass,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && data.token && data.user) {
-      authToken = data.token;
-      currentAuthUser = data.user as AdminUser;
-      clearLegacyBrowserAuthStorage();
-      // Preload sanitized user list in background if permitted
-      if (currentAuthUser.role === 'superadmin' || currentAuthUser.role === 'admin') {
-        fetchAdminUsers().catch(() => {});
-      }
-      return { success: true, user: currentAuthUser };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    token?: string;
+    user?: AdminUser;
+    error?: string;
+  }>('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: email.trim().toLowerCase(),
+      password: pass,
+    }),
+  });
+
+  if (result.ok && result.data?.success && result.data.token && result.data.user) {
+    authToken = result.data.token;
+    currentAuthUser = result.data.user;
+    clearLegacyBrowserAuthStorage();
+    // Preload sanitized user list in background if permitted
+    if (currentAuthUser.role === 'superadmin' || currentAuthUser.role === 'admin') {
+      fetchAdminUsers().catch(() => {});
     }
-    return {
-      success: false,
-      error: data.error || 'Email atau kata sandi tidak valid. Silakan coba lagi.',
-    };
-  } catch {
-    return {
-      success: false,
-      error: 'Tidak dapat terhubung ke server autentikasi. Pastikan server aktif.',
-    };
+    return { success: true, user: currentAuthUser };
   }
+
+  return {
+    success: false,
+    error:
+      result.data?.error ||
+      result.diagnosticError ||
+      'Email atau kata sandi tidak valid. Silakan coba lagi.',
+  };
 }
 
 export async function fetchAdminUsers(): Promise<{
@@ -150,28 +238,23 @@ export async function fetchAdminUsers(): Promise<{
   if (!authToken) {
     return { success: false, users: [], error: 'Sesi login diperlukan.' };
   }
-  try {
-    const res = await fetch('/api/admin/users', {
-      credentials: 'same-origin',
-      headers: { ...getAuthHeaders() },
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && Array.isArray(data.users)) {
-      cachedAdminUsers = data.users as AdminUser[];
-      return { success: true, users: cachedAdminUsers };
-    }
-    return {
-      success: false,
-      users: cachedAdminUsers,
-      error: data.error || 'Gagal memuat daftar akun administrator.',
-    };
-  } catch {
-    return {
-      success: false,
-      users: cachedAdminUsers,
-      error: 'Gagal terhubung ke server.',
-    };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    users?: AdminUser[];
+    error?: string;
+  }>('/api/admin/users', {
+    headers: { ...getAuthHeaders() },
+  });
+
+  if (result.ok && result.data?.success && Array.isArray(result.data.users)) {
+    cachedAdminUsers = result.data.users;
+    return { success: true, users: cachedAdminUsers };
   }
+  return {
+    success: false,
+    users: cachedAdminUsers,
+    error: result.data?.error || result.diagnosticError || 'Gagal memuat daftar akun administrator.',
+  };
 }
 
 export async function saveAdminUserRemote(
@@ -180,33 +263,33 @@ export async function saveAdminUserRemote(
   if (!authToken) {
     return { success: false, error: 'Sesi login diperlukan.' };
   }
-  try {
-    const res = await fetch('/api/admin/users', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify(user),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) {
-      if (Array.isArray(data.users)) {
-        cachedAdminUsers = data.users as AdminUser[];
-      }
-      if (data.user && currentAuthUser && data.user.id === currentAuthUser.id) {
-        currentAuthUser = data.user as AdminUser;
-      }
-      return { success: true, user: data.user, users: cachedAdminUsers };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    user?: AdminUser;
+    users?: AdminUser[];
+    error?: string;
+  }>('/api/admin/users', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify(user),
+  });
+
+  if (result.ok && result.data?.success) {
+    if (Array.isArray(result.data.users)) {
+      cachedAdminUsers = result.data.users;
     }
-    return {
-      success: false,
-      error: data.error || 'Gagal menyimpan data akun administrator.',
-    };
-  } catch {
-    return { success: false, error: 'Gagal terhubung ke server.' };
+    if (result.data.user && currentAuthUser && result.data.user.id === currentAuthUser.id) {
+      currentAuthUser = result.data.user;
+    }
+    return { success: true, user: result.data.user, users: cachedAdminUsers };
   }
+  return {
+    success: false,
+    error: result.data?.error || result.diagnosticError || 'Gagal menyimpan data akun administrator.',
+  };
 }
 
 export async function deleteAdminUserRemote(
@@ -215,26 +298,25 @@ export async function deleteAdminUserRemote(
   if (!authToken) {
     return { success: false, error: 'Sesi login diperlukan.' };
   }
-  try {
-    const res = await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      headers: { ...getAuthHeaders() },
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) {
-      if (Array.isArray(data.users)) {
-        cachedAdminUsers = data.users as AdminUser[];
-      }
-      return { success: true, users: cachedAdminUsers };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    users?: AdminUser[];
+    error?: string;
+  }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { ...getAuthHeaders() },
+  });
+
+  if (result.ok && result.data?.success) {
+    if (Array.isArray(result.data.users)) {
+      cachedAdminUsers = result.data.users;
     }
-    return {
-      success: false,
-      error: data.error || 'Gagal menghapus akun administrator.',
-    };
-  } catch {
-    return { success: false, error: 'Gagal terhubung ke server.' };
+    return { success: true, users: cachedAdminUsers };
   }
+  return {
+    success: false,
+    error: result.data?.error || result.diagnosticError || 'Gagal menghapus akun administrator.',
+  };
 }
 
 export async function updateMyProfileRemote(
@@ -243,29 +325,29 @@ export async function updateMyProfileRemote(
   if (!authToken) {
     return { success: false, error: 'Sesi login diperlukan.' };
   }
-  try {
-    const res = await fetch('/api/auth/profile', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify(updated),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && data.user) {
-      if (data.token) authToken = data.token;
-      currentAuthUser = data.user as AdminUser;
-      return { success: true, user: currentAuthUser };
-    }
-    return {
-      success: false,
-      error: data.error || 'Gagal memperbarui profil akun.',
-    };
-  } catch {
-    return { success: false, error: 'Gagal terhubung ke server.' };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    token?: string;
+    user?: AdminUser;
+    error?: string;
+  }>('/api/auth/profile', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify(updated),
+  });
+
+  if (result.ok && result.data?.success && result.data.user) {
+    if (result.data.token) authToken = result.data.token;
+    currentAuthUser = result.data.user;
+    return { success: true, user: currentAuthUser };
   }
+  return {
+    success: false,
+    error: result.data?.error || result.diagnosticError || 'Gagal memperbarui profil akun.',
+  };
 }
 
 export async function changeMyPasswordRemote(
@@ -275,25 +357,24 @@ export async function changeMyPasswordRemote(
   if (!authToken) {
     return { success: false, error: 'Sesi login diperlukan.' };
   }
-  try {
-    const res = await fetch('/api/auth/change-password', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({ oldPassword, newPassword }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) {
-      return { success: true, message: data.message };
-    }
-    return {
-      success: false,
-      error: data.error || 'Gagal memperbarui kata sandi.',
-    };
-  } catch {
-    return { success: false, error: 'Gagal terhubung ke server.' };
+  const result = await fetchAuthJson<{
+    success?: boolean;
+    message?: string;
+    error?: string;
+  }>('/api/auth/change-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify({ oldPassword, newPassword }),
+  });
+
+  if (result.ok && result.data?.success) {
+    return { success: true, message: result.data.message };
   }
+  return {
+    success: false,
+    error: result.data?.error || result.diagnosticError || 'Gagal memperbarui kata sandi.',
+  };
 }

@@ -243,6 +243,8 @@ function buildPoolOptions(cfg: MysqlConfig): mysql.PoolOptions {
     connectionLimit: 10,
     queueLimit: 0,
     connectTimeout: 8000,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000,
     charset: 'utf8mb4',
     ...(cfg.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
   };
@@ -703,6 +705,43 @@ export async function deleteMysqlRow(table: AllowedTable, id: string): Promise<b
 
   await pool.execute(`DELETE FROM \`${table}\` WHERE \`id\` = ?`, [id]);
   return true;
+}
+
+export async function readAdminUsersFromMysql(): Promise<any[] | null> {
+  const attempt = async (): Promise<any[] | null> => {
+    const pool = await getMysqlPool();
+    if (!pool) return null;
+    const [rows] = await pool.query<RowDataPacket[]>('SELECT * FROM `admin_users`');
+    return rows.map((r) => deserializeRow('admin_users', r));
+  };
+
+  try {
+    return await attempt();
+  } catch (err: any) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      return [];
+    }
+    const transient = new Set(['ECONNRESET', 'PROTOCOL_CONNECTION_LOST', 'EPIPE', 'ETIMEDOUT']);
+    if (transient.has(err?.code || '')) {
+      // Reset stale pool once and retry cleanly
+      if (activePool) {
+        try {
+          await activePool.end();
+        } catch {
+          // ignore close error
+        }
+        activePool = null;
+      }
+      try {
+        return await attempt();
+      } catch (retryErr: any) {
+        console.warn('[MySQL Read admin_users Retry Error]:', retryErr?.message || retryErr);
+        return null;
+      }
+    }
+    console.warn('[MySQL Read admin_users Error]:', err?.message || err);
+    return null;
+  }
 }
 
 export async function readAllFromMysql(): Promise<Record<string, any> | null> {

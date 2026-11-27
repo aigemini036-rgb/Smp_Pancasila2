@@ -14,6 +14,7 @@ import {
   upsertMysqlRows,
   replaceMysqlTableRows,
   deleteMysqlRow,
+  readAdminUsersFromMysql,
   readAllFromMysql,
   resolveTableName,
   REQUIRED_TABLES,
@@ -109,14 +110,21 @@ async function runMysqlWriteWithAutoSetup(fn: () => Promise<void>): Promise<{ ok
 // -----------------------------------------------------------------------------
 // Server-Side Admin User Persistence (MySQL primary + store.json fallback)
 // -----------------------------------------------------------------------------
+// Express 4 async route safety wrapper so rejected promises never crash the server
+const asyncHandler =
+  (fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<any>) =>
+  (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+
 const VALID_ROLES = new Set<ServerAdminUser['role']>(['superadmin', 'admin', 'editor', 'operator']);
 
 async function loadAdminUsersFromServer(): Promise<ServerAdminUser[]> {
   if (isMysqlConfigured()) {
     try {
-      const mysqlStore = await readAllFromMysql();
-      if (mysqlStore && Array.isArray(mysqlStore.users) && mysqlStore.users.length > 0) {
-        return mysqlStore.users as ServerAdminUser[];
+      const mysqlUsers = await readAdminUsersFromMysql();
+      if (Array.isArray(mysqlUsers) && mysqlUsers.length > 0) {
+        return mysqlUsers as ServerAdminUser[];
       }
     } catch (err) {
       console.warn('[Server Auth] Failed to read admin_users from MySQL, falling back to store.json:', (err as Error).message);
@@ -139,12 +147,28 @@ async function saveAdminUsersToServer(users: ServerAdminUser[]): Promise<void> {
   }
 }
 
+async function updateSingleAdminUserOnServer(
+  updatedUser: ServerAdminUser,
+  allUsers: ServerAdminUser[]
+): Promise<void> {
+  const store = readJsonFile<Record<string, any>>(STORE_PATH, {});
+  store.users = allUsers;
+  store.updated_at = new Date().toISOString();
+  writeJsonFile(STORE_PATH, store);
+
+  if (isMysqlConfigured()) {
+    await runMysqlWriteWithAutoSetup(async () => {
+      await upsertMysqlRows('admin_users', updatedUser);
+    });
+  }
+}
+
 const requireAuth = createAuthMiddleware(loadAdminUsersFromServer);
 
 // -----------------------------------------------------------------------------
 // API Endpoints: Health & Status (Public)
 // -----------------------------------------------------------------------------
-app.get('/api/health', async (req, res) => {
+app.get('/api/health', asyncHandler(async (req, res) => {
   const { source } = getActiveMysqlConfig();
   const mysqlConfigured = isMysqlConfigured();
   let mysqlConnected = false;
@@ -170,22 +194,22 @@ app.get('/api/health', async (req, res) => {
     mysqlConnected,
     mysqlSource: source,
   });
-});
+}));
 
 // -----------------------------------------------------------------------------
 // API Endpoints: Authentication & First-Run Super Admin Setup
 // -----------------------------------------------------------------------------
-app.get('/api/auth/status', async (_req, res) => {
+app.get('/api/auth/status', asyncHandler(async (_req, res) => {
   const users = await loadAdminUsersFromServer();
   const envAdmin = getEnvAdminConfig();
   res.json({
     hasAdmin: users.length > 0 || Boolean(envAdmin),
     envAdminConfigured: Boolean(envAdmin),
   });
-});
+}));
 
 // One-time atomic bootstrap: only works when ZERO admin accounts exist
-app.post('/api/auth/setup', async (req, res) => {
+app.post('/api/auth/setup', asyncHandler(async (req, res) => {
   const existingUsers = await loadAdminUsersFromServer();
   const envAdmin = getEnvAdminConfig();
 
@@ -234,10 +258,10 @@ app.post('/api/auth/setup', async (req, res) => {
     token,
     user: sanitizeAdminUser(initialAdmin),
   });
-});
+}));
 
 // Strict server-side login (registered accounts ONLY, no auto-registration, no admin123 fallback)
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', asyncHandler(async (req, res) => {
   const ip = getClientIp(req);
   const limit = checkLoginRateLimit(ip);
   if (!limit.allowed) {
@@ -308,7 +332,11 @@ app.post('/api/auth/login', async (req, res) => {
     updated_at: now,
   };
   users[idx] = updatedUser;
-  await saveAdminUsersToServer(users);
+  try {
+    await updateSingleAdminUserOnServer(updatedUser, users);
+  } catch (persistErr) {
+    console.warn('[Server Auth] Non-fatal error saving last_login:', (persistErr as Error)?.message || persistErr);
+  }
 
   const token = signAuthToken(updatedUser);
   return res.json({
@@ -316,13 +344,13 @@ app.post('/api/auth/login', async (req, res) => {
     token,
     user: sanitizeAdminUser(updatedUser),
   });
-});
+}));
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ success: true, user: req.authUser });
 });
 
-app.post('/api/auth/profile', requireAuth, async (req, res) => {
+app.post('/api/auth/profile', requireAuth, asyncHandler(async (req, res) => {
   const authUser = req.authUser!;
   if (authUser.id === 'env-superadmin') {
     return res.status(400).json({
@@ -369,9 +397,9 @@ app.post('/api/auth/profile', requireAuth, async (req, res) => {
     token,
     user: sanitizeAdminUser(updated),
   });
-});
+}));
 
-app.post('/api/auth/change-password', requireAuth, async (req, res) => {
+app.post('/api/auth/change-password', requireAuth, asyncHandler(async (req, res) => {
   const authUser = req.authUser!;
   if (authUser.id === 'env-superadmin') {
     return res.status(400).json({
@@ -410,20 +438,20 @@ app.post('/api/auth/change-password', requireAuth, async (req, res) => {
   await saveAdminUsersToServer(users);
 
   return res.json({ success: true, message: 'Kata sandi akun Anda berhasil diperbarui.' });
-});
+}));
 
 // -----------------------------------------------------------------------------
 // API Endpoints: Admin User Management (Protected & Role-Checked)
 // -----------------------------------------------------------------------------
-app.get('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), async (_req, res) => {
+app.get('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (_req, res) => {
   const users = await loadAdminUsersFromServer();
   res.json({
     success: true,
     users: users.map(sanitizeAdminUser),
   });
-});
+}));
 
-app.post('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+app.post('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (req, res) => {
   const caller = req.authUser!;
   const body = req.body || {};
   const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `adm-${Date.now()}`;
@@ -514,9 +542,9 @@ app.post('/api/admin/users', requireAuth, requireRoles('superadmin', 'admin'), a
     user: sanitizeAdminUser(record),
     users: users.map(sanitizeAdminUser),
   });
-});
+}));
 
-app.delete('/api/admin/users/:id', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+app.delete('/api/admin/users/:id', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (req, res) => {
   const caller = req.authUser!;
   const targetId = req.params.id;
   if (caller.id === targetId) {
@@ -550,7 +578,7 @@ app.delete('/api/admin/users/:id', requireAuth, requireRoles('superadmin', 'admi
     success: true,
     users: filtered.map(sanitizeAdminUser),
   });
-});
+}));
 
 // -----------------------------------------------------------------------------
 // API Endpoints: MySQL Hosting Configuration & Schema Setup (Protected)
@@ -584,7 +612,7 @@ app.get('/api/mysql/config', requireAuth, requireRoles('superadmin', 'admin'), (
   });
 });
 
-app.post('/api/mysql/test', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+app.post('/api/mysql/test', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (req, res) => {
   const body = req.body || {};
   const hasOverride = Boolean(body.host && body.user && body.database);
   const { config: active } = getActiveMysqlConfig();
@@ -609,7 +637,7 @@ app.post('/api/mysql/test', requireAuth, requireRoles('superadmin', 'admin'), as
 
   const result = await testMysqlConnection(override);
   res.json(result);
-});
+}));
 
 // Helper: safely update MYSQL_* keys in .env while preserving other variables
 function persistMysqlEnv(cfg: {
@@ -657,7 +685,7 @@ function persistMysqlEnv(cfg: {
   }
 }
 
-app.post('/api/mysql/connect', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+app.post('/api/mysql/connect', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (req, res) => {
   const body = req.body || {};
   const host = typeof body.host === 'string' ? body.host.trim() : '';
   const port = Number(body.port) || 3306;
@@ -693,15 +721,15 @@ app.post('/api/mysql/connect', requireAuth, requireRoles('superadmin', 'admin'),
     connected: true,
     message: testRes.message,
   });
-});
+}));
 
-app.post('/api/mysql/setup-tables', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+app.post('/api/mysql/setup-tables', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (req, res) => {
   const result = await setupMysqlTables();
   if (!result.success) {
     return res.status(400).json(result);
   }
   return res.json(result);
-});
+}));
 
 app.get('/api/mysql/download-sql', requireAuth, requireRoles('superadmin', 'admin'), (req, res) => {
   if (!fs.existsSync(MYSQL_SCHEMA_PATH)) {
@@ -713,13 +741,13 @@ app.get('/api/mysql/download-sql', requireAuth, requireRoles('superadmin', 'admi
   return res.send(sqlContent);
 });
 
-app.delete('/api/mysql/config', requireAuth, requireRoles('superadmin', 'admin'), async (req, res) => {
+app.delete('/api/mysql/config', requireAuth, requireRoles('superadmin', 'admin'), asyncHandler(async (req, res) => {
   await clearRuntimeMysqlConfig();
   res.json({
     success: true,
     message: 'Koneksi runtime MySQL berhasil diputus. Website tetap aman berjalan dengan penyimpanan cadangan server.',
   });
-});
+}));
 
 // -----------------------------------------------------------------------------
 // API Endpoints: Centralized Data Store (MySQL Hosting + JSON Fallback)
@@ -730,7 +758,7 @@ function stripSensitiveStoreFields(obj: Record<string, any>): Record<string, any
 }
 
 // Public read of website content (never exposes admin_users or passwords)
-app.get('/api/data', async (req, res) => {
+app.get('/api/data', asyncHandler(async (req, res) => {
   const fallbackStore = stripSensitiveStoreFields(readJsonFile<Record<string, any>>(STORE_PATH, {}));
 
   if (isMysqlConfigured()) {
@@ -766,10 +794,10 @@ app.get('/api/data', async (req, res) => {
   }
 
   return res.json(fallbackStore);
-});
+}));
 
 // Bulk upsert/merge all public content tables (Protected — never overwrites admin_users)
-app.post('/api/data', requireAuth, async (req, res) => {
+app.post('/api/data', requireAuth, asyncHandler(async (req, res) => {
   const incoming = stripSensitiveStoreFields(req.body || {});
   const current = readJsonFile<Record<string, any>>(STORE_PATH, {});
 
@@ -831,10 +859,10 @@ app.post('/api/data', requireAuth, async (req, res) => {
       : 'Seluruh data berhasil disinkronkan ke server pusat.',
     updated_at: updated.updated_at,
   });
-});
+}));
 
 // Table-specific upsert (Protected — blocks direct admin_users writes)
-app.post('/api/data/:table', requireAuth, async (req, res) => {
+app.post('/api/data/:table', requireAuth, asyncHandler(async (req, res) => {
   const { table } = req.params;
   const payload = req.body;
 
@@ -901,10 +929,10 @@ app.post('/api/data/:table', requireAuth, async (req, res) => {
       : `Tabel ${table} berhasil diperbarui di server pusat.`,
     updated_at: store.updated_at,
   });
-});
+}));
 
 // Delete item from table (Protected — blocks direct admin_users deletes)
-app.delete('/api/data/:table/:id', requireAuth, async (req, res) => {
+app.delete('/api/data/:table/:id', requireAuth, asyncHandler(async (req, res) => {
   const { table, id } = req.params;
   if (table === 'users' || table === 'admin_users') {
     return res.status(403).json({
@@ -942,7 +970,7 @@ app.delete('/api/data/:table/:id', requireAuth, async (req, res) => {
     mysqlError,
     message: `Data dengan ID ${id} berhasil dihapus dari tabel ${table}.`,
   });
-});
+}));
 
 // Reset data store (Super Admin only)
 app.post('/api/data/reset', requireAuth, requireRoles('superadmin'), (req, res) => {
@@ -952,6 +980,28 @@ app.post('/api/data/reset', requireAuth, requireRoles('superadmin'), (req, res) 
     writeJsonFile(STORE_PATH, { users: Array.isArray(store.users) ? store.users : [] });
   }
   res.json({ success: true, message: 'Data store konten lokal server berhasil direset.' });
+});
+
+// Guarantee all unknown /api/* routes & unhandled errors return JSON (never HTML)
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({
+    success: false,
+    error: 'Endpoint API tidak ditemukan.',
+  });
+});
+
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error('[Server Unhandled Error]:', err?.message || err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  if (req.path.startsWith('/api/')) {
+    return res.status(500).json({
+      success: false,
+      error: 'Terjadi kesalahan internal pada server. Silakan coba beberapa saat lagi.',
+    });
+  }
+  return res.status(500).send('Internal Server Error');
 });
 
 // -----------------------------------------------------------------------------

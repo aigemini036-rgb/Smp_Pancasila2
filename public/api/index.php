@@ -804,9 +804,14 @@ function verifyAuthTokenPhp(string $token): ?array {
 function loadAdminUsersPhp(): array {
     $pdo = getActivePdo();
     if ($pdo) {
-        $mysqlStore = readAllFromMysqlPhp($pdo);
-        if (is_array($mysqlStore) && !empty($mysqlStore['users']) && is_array($mysqlStore['users'])) {
-            return $mysqlStore['users'];
+        try {
+            $stmt = $pdo->query('SELECT * FROM `admin_users`');
+            $rows = $stmt->fetchAll();
+            if (is_array($rows) && count($rows) > 0) {
+                return $rows;
+            }
+        } catch (Throwable $e) {
+            // Table may not exist yet; fall through to JSON store
         }
     }
     $store = readJsonStore();
