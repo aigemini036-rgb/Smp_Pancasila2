@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { NavLink, Outlet, useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { NavLink, Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   LayoutDashboard,
   Building,
@@ -44,9 +44,15 @@ export default function AdminLayout() {
   const { isSyncing, pushToServer, mysqlReady } = useDataSync();
 
   const navigate = useNavigate();
+  const location = useLocation();
+  const mainScrollRef = useRef<HTMLElement>(null);
   const user = getAuthenticatedUser();
   const settings = getSchoolSettings();
   const { can, role } = usePermission();
+
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [location.pathname, location.search]);
 
   const handleManualSync = async () => {
     const res = await pushToServer();
@@ -84,7 +90,7 @@ export default function AdminLayout() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-900 flex text-slate-900 dark:text-slate-100">
+    <div className="h-screen overflow-hidden bg-slate-100 dark:bg-slate-900 flex text-slate-900 dark:text-slate-100">
       {/* Mobile Backdrop */}
       {sidebarOpen && (
         <div
@@ -93,9 +99,9 @@ export default function AdminLayout() {
         ></div>
       )}
 
-      {/* Sidebar */}
+      {/* Sidebar (Independent Scroll) */}
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-64 bg-slate-900 text-slate-300 flex flex-col transition-transform duration-300 shrink-0 ${
+        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-64 h-full bg-slate-900 text-slate-300 flex flex-col transition-transform duration-300 shrink-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -140,8 +146,8 @@ export default function AdminLayout() {
           </div>
         </div>
 
-        {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1 text-sm font-medium hide-scrollbar">
+        {/* Navigation (Independent Scroll inside Sidebar) */}
+        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1 text-sm font-medium">
           {/* Overview */}
           {can(Permission.VIEW_DASHBOARD) && (
             <NavLink
@@ -474,10 +480,10 @@ export default function AdminLayout() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      {/* Main Content Area (Independent Scroll Container) */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Admin Topbar Header */}
-        <header className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-sm">
+        <header className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 py-3 flex items-center justify-between shrink-0 z-30 shadow-sm">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -567,8 +573,8 @@ export default function AdminLayout() {
           </div>
         )}
 
-        {/* Page Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+        {/* Page Content (Scrolls Independently from Dark Sidebar) */}
+        <main ref={mainScrollRef} className="flex-1 min-h-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           <Outlet />
         </main>
       </div>
